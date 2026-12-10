@@ -17,6 +17,7 @@
 //   NAME          model name; predictions go to data/preds/<split>/<NAME>.parquet
 //   PREDICT       1 (default) writes val and test predictions; 0 only fits and times
 //   DATA          data folder (default "data"), holding rows/{history,train,val,test}.parquet
+//   RESULTS       folder for runs.csv, speed.csv and the error curves (default "results")
 
 import java.time.{LocalDate, ZoneId}
 import org.apache.hadoop.fs.{FileSystem, Path}
@@ -32,6 +33,7 @@ import org.apache.spark.sql.functions._
 // -------------------------------------------------------------------------------------
 
 val data_folder              = sys.env.getOrElse("DATA", "data")
+val results_folder           = sys.env.getOrElse("RESULTS", "results")
 val history_days             = sys.env.getOrElse("HISTORY_DAYS", "0").toInt
 val max_trees                = sys.env.getOrElse("TREES", "300").toInt
 val loss_type                = sys.env.getOrElse("LOSS", "squared")
@@ -263,7 +265,7 @@ training_data.unpersist()   // free the memory
 // -------------------------------------------------------------------------------------
 
 if (!should_write_predictions) {
-  append_line("results/speed.csv",
+  append_line(s"$results_folder/speed.csv",
     s"$model_name,$history_days,$training_row_count,$tree_count,${f"$fit_seconds%.1f"},$core_count")
   System.exit(0)
 }
@@ -297,7 +299,7 @@ var curve_text = "trees,val_mae\n"
 for (i <- validation_mae_by_trees.indices) {
   curve_text += s"${i + 1},${validation_mae_by_trees(i)}\n"
 }
-write_text_file(s"results/curve_$model_name.csv", curve_text)
+write_text_file(s"$results_folder/curve_$model_name.csv", curve_text)
 
 
 // -------------------------------------------------------------------------------------
@@ -377,7 +379,7 @@ write_predictions("test")
 // -------------------------------------------------------------------------------------
 
 val total_seconds = seconds_since(run_start_time)
-append_line("results/runs.csv",
+append_line(s"$results_folder/runs.csv",
   s"$model_name,$history_days,$label_cap_seconds,$training_row_count,$tree_count,$best_tree_count," +
   f"$fit_seconds%.1f,$lowest_mae%.3f,$core_count,$total_seconds%.1f")
 println(f"done in $total_seconds%.0f s")

@@ -1,6 +1,11 @@
 # Data (about 1 GB; built from the Deep Learning project, see README)
 data/
 
+# Output of runs on the small sample (the sample itself is tracked)
+sample_data/preds/
+sample_data/results/
+sample_data/logs/
+
 # Python and Scala tooling
 .venv/
 .metals/

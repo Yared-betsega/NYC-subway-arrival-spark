@@ -161,8 +161,9 @@ All code, logs and results are in the project repository, <https://github.com/Ya
 1. **Get the code:** `git clone --branch v1.0 https://github.com/Yared-betsega/NYC-subway-arrival-spark.git`, then run everything from that folder.
 2. **Install Spark** (brings Java 21): `brew install apache-spark`
 3. **Set up Python for the scorer:** `python3 -m venv .venv && .venv/bin/pip install pandas pyarrow numpy`
-4. **Get the data.** Build `history.parquet`, `train.parquet`, `val.parquet` and `test.parquet` with `countdown/rows.py` from the Deep Learning repository [6], and put them in `data/rows/` (about 650 MB in total).
-5. **One run.** Every run is the script `spark/SubwayGBT.sc`, with settings passed as environment variables. `run.sh` wraps the command. For example, the 6-month model:
+4. **Try the sample (optional, about 5 minutes).** The repository includes `sample_data/rows/`, a small sample of the four data files: every row of about 1 in 100 trains, 6 MB in total, with the same columns and layout as the full data. After `export DATA=sample_data RESULTS=sample_data/results LOGS=sample_data/logs`, the commands in steps 8 and 10 run unchanged on the sample and write all output inside `sample_data/`. The sample only shows that the code runs. Its errors and times do not match this report.
+5. **Get the full data.** The full data is not in the repository because of its size (about 650 MB). Build `history.parquet`, `train.parquet`, `val.parquet` and `test.parquet` with `countdown/rows.py` from the Deep Learning repository [6], and put them in `data/rows/`. Use a new terminal, so the sample settings from step 4 are not set.
+6. **One run.** Every run is the script `spark/SubwayGBT.sc`, with settings passed as environment variables. `run.sh` wraps the command. For example, the 6-month model:
 
     ```
     HISTORY_DAYS=183 TREES=300 CLIP=600 NAME=Spark_6mo ./run.sh
@@ -185,11 +186,13 @@ All code, logs and results are in the project repository, <https://github.com/Ya
     | `NAME` | model name, used for the output files | – |
     | `PREDICT` | 1 = write predictions; 0 = only fit and time | 1 |
     | `CORES` | cores Spark may use (`local[n]`), read by `run.sh` | all |
+    | `DATA` | data folder, holding `rows/` and `preds/` | `data` |
+    | `RESULTS`, `LOGS` | folders for result files and logs | `results`, `logs` |
 
-6. **Choosing the settings** (validation week only): `HISTORY_DAYS=0` with `CLIP=0` and with `CLIP=300`; then the loss test, `HISTORY_DAYS=30 SAMPLE=0.05 TREES=30 CLIP=600` with `LOSS=absolute` and with `LOSS=squared`.
-7. **Final models:** `./run_all.sh` fits `Spark_week`, `Spark_1mo`, `Spark_3mo` and `Spark_6mo` (`TREES=300 CLIP=600`, `HISTORY_DAYS` = 0, 30, 91 and 183; about 70 minutes in total). The log shows the partitions, cached size and fit time. Predictions go to `data/preds/{val,test}/`, and a summary line per run goes to `results/runs.csv`.
-8. **Core scaling:** `./speed_test.sh` fits 10 trees on the 1-month data with 1, 2, 4, 8 and 18 cores and writes the fit times to `results/speed.csv`.
-9. **Score:** `.venv/bin/python score.py test --boot 200`.
+7. **Choosing the settings** (validation week only): `HISTORY_DAYS=0` with `CLIP=0` and with `CLIP=300`; then the loss test, `HISTORY_DAYS=30 SAMPLE=0.05 TREES=30 CLIP=600` with `LOSS=absolute` and with `LOSS=squared`.
+8. **Final models:** `./run_all.sh` fits `Spark_week`, `Spark_1mo`, `Spark_3mo` and `Spark_6mo` (`TREES=300 CLIP=600`, `HISTORY_DAYS` = 0, 30, 91 and 183; about 70 minutes in total). The log shows the partitions, cached size and fit time. Predictions go to `data/preds/{val,test}/`, and a summary line per run goes to `results/runs.csv`.
+9. **Core scaling:** `./speed_test.sh` fits 10 trees on the 1-month data with 1, 2, 4, 8 and 18 cores and writes the fit times to `results/speed.csv`.
+10. **Score:** `.venv/bin/python score.py test --boot 200`.
 
 Seeds are fixed (42), so repeated runs should give the same results, up to small floating-point differences.
 

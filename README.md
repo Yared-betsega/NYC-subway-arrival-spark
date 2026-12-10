@@ -37,6 +37,7 @@ It answers three questions:
 | `run_all.sh` | The four final models (week, 1, 3 and 6 months) |
 | `speed_test.sh` | The same small job on 1, 2, 4, 8 and 18 cores |
 | `score.py` | Scorer from the Deep Learning project |
+| `sample_data/` | A 1% sample of the data (6 MB) for trying the code, and the script that made it |
 | `results/` | Run summaries, speed test, validation curves, test scores |
 | `logs/` | Log of every run |
 | `report/` | Report source (Markdown) and the script that builds the .docx and .pdf |
@@ -44,9 +45,27 @@ It answers three questions:
 
 ## How to run
 
-You need Spark 4.x (`brew install apache-spark`, which brings Java 21).
+You need Spark 4.x (`brew install apache-spark`, which brings Java 21) and, for the scorer, Python with pandas, pyarrow and numpy:
 
-The data is not in this repository (about 650 MB). Build `history.parquet`, `train.parquet`, `val.parquet` and `test.parquet` with `countdown/rows.py` from the Deep Learning repository, https://github.com/Yared-betsega/NYC-subway-arrival-prediction, and put them in `data/rows/`.
+```bash
+python3 -m venv .venv && .venv/bin/pip install pandas pyarrow numpy
+```
+
+### Try it on the sample (about 5 minutes)
+
+`sample_data/rows/` holds a small sample of the four data files: every row of about 1 in 100 trains, 6 MB in total. It has the same columns and layout as the full data, so every script runs on it unchanged. Point the scripts at it, and all output goes into `sample_data/` too:
+
+```bash
+export DATA=sample_data RESULTS=sample_data/results LOGS=sample_data/logs
+./run_all.sh                                  # the four models, about 1 minute each
+.venv/bin/python score.py test --boot 200     # score the test week
+```
+
+The sample only shows that the code runs. Its errors and times are not the ones in the report: those need the full data.
+
+### Full data
+
+The full data is not in this repository (about 650 MB). Build `history.parquet`, `train.parquet`, `val.parquet` and `test.parquet` with `countdown/rows.py` from the Deep Learning repository, https://github.com/Yared-betsega/NYC-subway-arrival-prediction, and put them in `data/rows/`. Then, in a new terminal (so `DATA`, `RESULTS` and `LOGS` are not set):
 
 ```bash
 # one model: training week + 6 months of history
@@ -59,7 +78,6 @@ HISTORY_DAYS=183 TREES=300 CLIP=600 NAME=Spark_6mo ./run.sh
 ./speed_test.sh
 
 # score the test week
-python3 -m venv .venv && .venv/bin/pip install pandas pyarrow numpy
 .venv/bin/python score.py test --boot 200
 ```
 

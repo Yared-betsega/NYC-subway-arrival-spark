@@ -24,7 +24,8 @@ import numpy as np
 import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DATA = os.path.join(HERE, 'data')
+DATA = os.environ.get('DATA', os.path.join(HERE, 'data'))           # DATA=sample_data for the small sample
+RESULTS = os.environ.get('RESULTS', os.path.join(HERE, 'results'))
 NY = 'America/New_York'
 BANDS = [0, 120, 300, 600, 1200, 1800]
 BAND_NAMES = ['0-2', '2-5', '5-10', '10-20', '20-30']
@@ -135,10 +136,10 @@ def main():
         print(f'\nwithout {", ".join(HOLIDAYS)} ({hol.sum():,} rows removed):')
         show(table(rows[~hol], models, 0), 0)
 
-    os.makedirs(os.path.join(HERE, 'results'), exist_ok=True)
-    out = os.path.join(HERE, 'results', f'{args.split}_scores.csv')
+    os.makedirs(RESULTS, exist_ok=True)
+    out = os.path.join(RESULTS, f'{args.split}_scores.csv')
     t.round(3).to_csv(out, index=False)
-    print(f'\nwrote {out}')
+    print(f'\nwrote {os.path.relpath(out)}')
 
 
 if __name__ == '__main__':
