@@ -26,7 +26,7 @@ The machine-learning side (inputs, target, model settings) is kept the same as i
 | Machine | MacBook Pro, Apple M5 Pro (6 performance + 12 efficiency cores), 24 GB RAM, macOS 27.2 |
 | Scoring | `score.py` from the Deep Learning project, unchanged (Python 3.9, pandas, pyarrow) |
 
-The whole job is one Scala script, `spark/SubwayGBT.sc`, run through `spark-shell` (Appendix A). Environment variables choose the amount of history, the number of trees and the number of cores, so the same script ran every experiment. Section 8 gives the exact commands. A second, three-line file, `spark/project.scala`, only tells the code editor (VS Code with the Metals extension) which Scala version and Spark libraries the script uses; `spark-shell` does not need it.
+The whole job is one Scala script, `spark/SubwayGBT.sc`, run through `spark-shell`; it is in the project repository with the other scripts and all results (Section 8). Environment variables choose the amount of history, the number of trees and the number of cores, so the same script ran every experiment. Section 8 gives the exact commands.
 
 ## 3. Data
 
@@ -74,12 +74,12 @@ A tree of depth 6 needs six such passes, so the 300 trees make about 1,800 passe
 
 ### 5.1 More data: time and memory
 
-| Model | Training rows | Partitions | Cached in memory | Fit, 300 trees | Per tree per million rows | Whole run |
-|------------|---------:|----:|--------:|---------:|--------:|--------:|
-| Spark_week | 3.16 M | 18 | 1.08 GB | 348 s | 0.37 s | 539 s |
-| Spark_1mo | 4.46 M | 36 | 1.52 GB | 577 s | 0.43 s | 774 s |
-| Spark_3mo | 7.05 M | 36 | 2.39 GB | 990 s | 0.47 s | 1,199 s |
-| Spark_6mo | 10.94 M | 36 | 3.70 GB | 1,390 s | 0.42 s | 1,595 s |
+| Model | Training rows | Partitions | Cached in memory | Fit, 300 trees | Whole run |
+|------------|---------:|----:|--------:|---------:|--------:|
+| Spark_week | 3.16 M | 18 | 1.08 GB | 348 s | 539 s |
+| Spark_1mo | 4.46 M | 36 | 1.52 GB | 577 s | 774 s |
+| Spark_3mo | 7.05 M | 36 | 2.39 GB | 990 s | 1,199 s |
+| Spark_6mo | 10.94 M | 36 | 3.70 GB | 1,390 s | 1,595 s |
 
 Memory grows exactly with the rows, at 340 bytes per row. Cached data is about 8.5 times larger than the same rows in Parquet (3.70 GB against 428 MB). Parquet stores each column compressed, while the cache holds 38 uncompressed 8-byte numbers per row in a feature vector.
 
@@ -146,18 +146,23 @@ I would choose Spark for a multi-year archive or a real cluster, and a single-ma
 
 ## 8. How to reproduce
 
-Run everything from the project folder.
+All code, logs and results are in the project repository, <https://github.com/Yared-betsega/NYC-subway-arrival-spark>. The tag `v1.0` marks the version used for this report.
 
-1. **Install Spark** (brings Java 21): `brew install apache-spark`
-2. **Set up Python for the scorer:** `python3 -m venv .venv && .venv/bin/pip install pandas pyarrow numpy`
-3. **Get the data.** Put `history.parquet`, `train.parquet`, `val.parquet` and `test.parquet` in `data/rows/` (about 650 MB in total). They are built by `countdown/rows.py` in the Deep Learning repository [6]. Copy `score.py` from the same repository into the project folder.
-4. **Save the script** in Appendix A as `spark/SubwayGBT.sc`. Every run is the same command, with settings passed as environment variables. For example, the 6-month model:
+1. **Get the code:** `git clone --branch v1.0 https://github.com/Yared-betsega/NYC-subway-arrival-spark.git`, then run everything from that folder.
+2. **Install Spark** (brings Java 21): `brew install apache-spark`
+3. **Set up Python for the scorer:** `python3 -m venv .venv && .venv/bin/pip install pandas pyarrow numpy`
+4. **Get the data.** Build `history.parquet`, `train.parquet`, `val.parquet` and `test.parquet` with `countdown/rows.py` from the Deep Learning repository [6], and put them in `data/rows/` (about 650 MB in total).
+5. **One run.** Every run is the script `spark/SubwayGBT.sc`, with settings passed as environment variables. `run.sh` wraps the command. For example, the 6-month model:
 
     ```
-    mkdir -p logs results data/preds/val data/preds/test
-    HISTORY_DAYS=183 TREES=300 CLIP=600 NAME=Spark_6mo \
-      spark-shell --master "local[*]" --driver-memory 16g \
-        --conf spark.sql.shuffle.partitions=72 -i spark/SubwayGBT.sc
+    HISTORY_DAYS=183 TREES=300 CLIP=600 NAME=Spark_6mo ./run.sh
+    ```
+
+    which runs
+
+    ```
+    spark-shell --master "local[*]" --driver-memory 16g \
+      --conf spark.sql.shuffle.partitions=72 -i spark/SubwayGBT.sc
     ```
 
     | Variable | Meaning | Default |
@@ -169,13 +174,14 @@ Run everything from the project folder.
     | `SAMPLE` | fraction of training rows used | 1.0 |
     | `NAME` | model name, used for the output files | – |
     | `PREDICT` | 1 = write predictions; 0 = only fit and time | 1 |
+    | `CORES` | cores Spark may use (`local[n]`), read by `run.sh` | all |
 
-5. **Choosing the settings** (validation week only): `HISTORY_DAYS=0` with `CLIP=0` and with `CLIP=300`; then the loss test, `HISTORY_DAYS=30 SAMPLE=0.05 TREES=30 CLIP=600` with `LOSS=absolute` and with `LOSS=squared`.
-6. **Final models:** `TREES=300 CLIP=600` with `HISTORY_DAYS` = 0, 30, 91 and 183, named `Spark_week`, `Spark_1mo`, `Spark_3mo` and `Spark_6mo` (about 70 minutes in total). The log shows the partitions, cached size and fit time. Predictions go to `data/preds/{val,test}/`, and a summary line per run goes to `results/runs.csv`.
-7. **Core scaling:** first `echo 'name,history_days,train_rows,trees,fit_seconds,cores' > results/speed.csv`, then `HISTORY_DAYS=30 TREES=10 CLIP=600 PREDICT=0` with `--master "local[n]"` for *n* = 1, 2, 4, 8 and 18. Fit times are added to `results/speed.csv`.
-8. **Score:** `.venv/bin/python score.py test --boot 200`.
+6. **Choosing the settings** (validation week only): `HISTORY_DAYS=0` with `CLIP=0` and with `CLIP=300`; then the loss test, `HISTORY_DAYS=30 SAMPLE=0.05 TREES=30 CLIP=600` with `LOSS=absolute` and with `LOSS=squared`.
+7. **Final models:** `./run_all.sh` fits `Spark_week`, `Spark_1mo`, `Spark_3mo` and `Spark_6mo` (`TREES=300 CLIP=600`, `HISTORY_DAYS` = 0, 30, 91 and 183; about 70 minutes in total). The log shows the partitions, cached size and fit time. Predictions go to `data/preds/{val,test}/`, and a summary line per run goes to `results/runs.csv`.
+8. **Core scaling:** `./speed_test.sh` fits 10 trees on the 1-month data with 1, 2, 4, 8 and 18 cores and writes the fit times to `results/speed.csv`.
+9. **Score:** `.venv/bin/python score.py test --boot 200`.
 
-Seeds are fixed (42), so repeated runs should give the same results, up to small floating-point differences. The project folder also holds three small shell scripts (`run.sh`, `run_all.sh`, `speed_test.sh`) that wrap steps 4 to 7.
+Seeds are fixed (42), so repeated runs should give the same results, up to small floating-point differences.
 
 ## References
 
@@ -206,9 +212,3 @@ Seeds are fixed (42), so repeated runs should give the same results, up to small
 [13] G. M. Amdahl, "Validity of the single processor approach to achieving large scale computing capabilities," in *Proc. AFIPS Spring Joint Computer Conference*, 1967, pp. 483–485.
 
 [14] The Apache Software Foundation, "Tuning Spark: Memory management overview," Spark documentation. [Online]. Available: https://spark.apache.org/docs/latest/tuning.html
-
-## Appendix A: spark/SubwayGBT.sc
-
-```scala
-CODE_SUBWAYGBT
-```
