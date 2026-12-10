@@ -26,3 +26,6 @@ logs/GBT_* Spark_*.log
 
 # Task 1, submitted separately
 paper_review.*
+
+# Log from an early test run, not part of the final results
+logs/run_all.log

@@ -87,9 +87,11 @@ A tree of depth 6 needs six such passes, so the 300 trees make about 1,800 passe
 
 Memory grows exactly with the rows, at 340 bytes per row (Figure 3). Cached data is about 8.5 times larger than the same rows in Parquet (3.70 GB against 428 MB). Parquet stores each column compressed, while the cache holds 38 uncompressed 8-byte numbers per row in a feature vector.
 
+Fit time grows a little faster than the data: 3.5 times the rows took 4.0 times as long. The rest of the run (preparing, validating and writing predictions) took a near-fixed 190 to 210 s. That is 35% of the one-week run but only 13% of the six-month run. Overhead dominates small jobs, and larger jobs spread it out.
+
 ![Figure 3. Training time and cached memory against the number of training rows.](figures/scaling.png){width=100%}
 
-Fit time grows a little faster than the data: 3.5 times the rows took 4.0 times as long. The rest of the run (preparing, validating and writing predictions) took a near-fixed 190 to 210 s. That is 35% of the one-week run but only 13% of the six-month run. Overhead dominates small jobs, and larger jobs spread it out.
+\newpage
 
 ### 5.2 More cores
 
@@ -106,6 +108,8 @@ The number of partitions was not fixed. When Spark reads Parquet, it cuts the fi
 The speedup stops at about 3× (Figure 4). Amdahl's law [13] explains most of it. If a share *s* of the work cannot run in parallel, *n* cores give a speedup of at most 1 / (*s* + (1 − *s*) / *n*). The measured points fit *s* of about 0.2: about a fifth of the time goes to work on the driver, such as choosing splits, starting each pass and collecting results. No number of cores could make this job more than about 5 times faster. Going from 8 to 18 cores was slower, because the extra 10 are efficiency cores, and more tasks also mean more coordination.
 
 ![Figure 4. Fit time of the same job on 1 to 18 cores, with the number of partitions in brackets. The dashed line is Amdahl's law with 20% serial work.](figures/speed.png){width=72%}
+
+\newpage
 
 ### 5.3 Did the extra data pay off?
 
