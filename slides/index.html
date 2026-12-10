@@ -1,0 +1,1422 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Spark MLlib gradient-boosted trees for NYC subway arrival times: does six months of history beat one week? Big Data Computing final project.">
+<title>Six Months of Subway Data on Apache Spark</title>
+<meta name="claude:search" content="A 13-slide presentation on training a subway arrival-time model with Apache Spark and Scala on up to six months of data. Animated slides show how Spark partitions, caches and trains gradient-boosted trees, with charts of run time and memory against data size and cores. Navigate with arrow keys or the bottom bar, in light or dark theme.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500&family=Doto:wght@900&display=swap">
+<style>
+/* Layout: a 1600×900 slide stage scaled to fill the screen (phones fall back to scrolling slides).
+   Palette: Fordham maroon (primary, our models and highlights), slate (secondary, the MTA), warm greys. */
+:root {
+  --bg: #f8f7f6;
+  --surface: #ffffff;
+  --ink: #1f1b1d;
+  --muted: #5e585b;
+  --faint: #9b9497;
+  --line: #e3dfe0;
+  --grid: #eeeaeb;
+  --primary: #860038;
+  --primary-2: #b4567c;
+  --primary-3: #d9a5ba;
+  --primary-soft: #f6e8ee;
+  --on-primary: #ffffff;
+  --secondary: #3d5a80;
+  --secondary-2: #8aa0bf;
+  --secondary-soft: #e6ecf4;
+  --g1: #8e898c;
+  --g2: #c4bfc2;
+  --g3: #5f5a5d;
+  /* the platform sign stays dark in both themes */
+  --panel: #141113;
+  --panel-line: #2c2629;
+  --panel-ink: #f1e8da;
+  --panel-dim: #91877b;
+  --panel-ours: #f3a2c0;
+  --f-head: "IBM Plex Sans Condensed", "Arial Narrow", Arial, sans-serif;
+  --f-body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  --f-dot: "Doto", "Courier New", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #151214; --surface: #1f1b1e; --ink: #f2eef0; --muted: #b4acb0; --faint: #7d7579; --line: #383236; --grid: #2a2528;
+    --primary: #e06c96; --primary-2: #b8577c; --primary-3: #7a3a54; --primary-soft: #3a1f2b; --on-primary: #1a0f14;
+    --secondary: #86a3cc; --secondary-2: #5a7194; --secondary-soft: #222c3a;
+    --g1: #8c8589; --g2: #5c5659; --g3: #b0a9ad;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #151214; --surface: #1f1b1e; --ink: #f2eef0; --muted: #b4acb0; --faint: #7d7579; --line: #383236; --grid: #2a2528;
+  --primary: #e06c96; --primary-2: #b8577c; --primary-3: #7a3a54; --primary-soft: #3a1f2b; --on-primary: #1a0f14;
+  --secondary: #86a3cc; --secondary-2: #5a7194; --secondary-soft: #222c3a;
+  --g1: #8c8589; --g2: #5c5659; --g3: #b0a9ad;
+  color-scheme: dark;
+}
+
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); display: grid; grid-template-rows: 1fr auto; overflow: hidden; }
+h1, h2, h3 { font-family: var(--f-head); margin: 0; line-height: 1.08; text-wrap: balance; font-weight: 700; }
+p { margin: 0; }
+button { font: inherit; color: inherit; }
+code, .mono { font-family: var(--f-mono); font-size: .9em; }
+:focus-visible { outline: 3px solid var(--secondary); outline-offset: 2px; border-radius: 4px; }
+
+/* ---------- stage ---------- */
+.viewport { position: relative; min-height: 0; overflow: hidden; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.stage { position: absolute; left: 50%; top: 50%; width: 1600px; height: 900px; transform: translate(-50%, -50%) scale(var(--k, 1)); font-size: 24px; line-height: 1.45; }
+.slide {
+  position: absolute; inset: 0; padding: 60px 88px 48px; box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 26px;
+  visibility: hidden; opacity: 0; transition: opacity .4s ease, visibility 0s linear .4s;
+}
+.slide.on { visibility: visible; opacity: 1; transition: opacity .4s ease; }
+.slide > * { min-width: 0; }
+
+/* phone / portrait: slides scroll as normal pages */
+body.flow .viewport { overflow-y: auto; }
+body.flow .stage { position: static; width: auto; height: auto; transform: none; font-size: 16px; }
+body.flow .slide { position: relative; display: none; padding: 24px 0 32px; gap: 18px; }
+body.flow .slide.on { display: flex; }
+body.flow .g2, body.flow .g3, body.flow .g21, body.flow .g12 { grid-template-columns: 1fr !important; }
+body.flow h1 { font-size: 40px !important; }
+body.flow .title-top { grid-template-columns: 1fr !important; }
+body.flow .lead { font-size: 19px !important; }
+body.flow h2 { font-size: 30px; }
+body.flow .wide { overflow-x: auto; }
+body.flow .wide > canvas, body.flow .wide > svg { min-width: 680px; }
+
+/* ---------- type & building blocks ---------- */
+.eyebrow { height: 28px; flex: none; font-family: var(--f-body); font-size: 16px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); display: flex; gap: 14px; align-items: center; }
+.eyebrow b { color: var(--primary); font-weight: 700; }
+.eyebrow .arr { color: var(--faint); letter-spacing: 0; font-weight: 400; }
+.eyebrow .who { margin-left: auto; letter-spacing: .06em; text-transform: none; font-weight: 500; }
+.eyebrow .who span { display: inline-block; padding: 2px 12px; font-size: 14px; line-height: 1.5; border-radius: 999px; background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+.eyebrow .who span.sec { background: var(--secondary-soft); color: var(--secondary); }
+h2 { font-size: 52px; letter-spacing: -.005em; }
+h3 { font-size: 26px; }
+.lead { font-size: 26px; color: var(--muted); max-width: 1180px; }
+.small { font-size: 18px; color: var(--muted); }
+.tiny { font-size: 15px; color: var(--faint); }
+.g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; }
+.g3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; }
+.g21 { display: grid; grid-template-columns: 1.55fr 1fr; gap: 48px; }
+.g12 { display: grid; grid-template-columns: 1fr 1.45fr; gap: 48px; }
+.g2 > *, .g3 > *, .g21 > *, .g12 > * { min-width: 0; }
+.stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.fill { flex: 1; min-height: 0; }
+.fill.g2, .fill.g21, .fill.g12, .fill.g3 { align-content: start; margin-top: 14px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 22px 26px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+/* per-slide fill tweaks */
+[data-name="limits"] .panel { padding: 28px 30px; gap: 18px; }
+[data-name="limits"] .panel h3 { font-size: 32px; }
+[data-name="limits"] ul.dots { font-size: 25px; gap: 18px; }
+.panel.p { border-top: 5px solid var(--primary); }
+.panel.s { border-top: 5px solid var(--secondary); }
+.panel.n { border-top: 5px solid var(--g1); }
+ul.dots { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+ul.dots li { padding-left: 26px; position: relative; }
+ul.dots li::before { content: ""; position: absolute; left: 4px; top: .6em; width: 9px; height: 9px; border-radius: 50%; background: var(--primary); }
+ul.dots.s li::before { background: var(--secondary); }
+.stat { display: flex; flex-direction: column; gap: 2px; }
+.stat .v { font-family: var(--f-head); font-weight: 700; font-size: 64px; line-height: 1; font-variant-numeric: tabular-nums; color: var(--primary); }
+.stat .v.s { color: var(--secondary); }
+.stat .v.n { color: var(--ink); }
+.stat .v small { font-size: .45em; margin-left: 4px; color: var(--muted); font-weight: 600; }
+.stat .l { font-size: 18px; color: var(--muted); }
+.stats { display: flex; gap: 56px; flex-wrap: wrap; }
+.chip { display: inline-flex; align-items: center; gap: 8px; font-size: 17px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); }
+.chips { display: flex; flex-wrap: wrap; gap: 10px; }
+.key { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -1px; margin-right: 8px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 16px; color: var(--muted); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 4px; background: var(--surface); gap: 2px; align-self: flex-start; flex-wrap: wrap; }
+.seg button { border: 0; background: transparent; padding: 8px 18px; border-radius: 999px; cursor: pointer; font-size: 17px; font-weight: 600; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); }
+.btn { border: 1px solid var(--primary); color: var(--primary); background: var(--surface); padding: 8px 18px; border-radius: 999px; cursor: pointer; font-size: 17px; font-weight: 600; }
+.btn:hover { background: var(--primary-soft); }
+.ctl { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+.note-box { font-size: 17px; color: var(--muted); border-left: 4px solid var(--secondary); padding: 4px 0 4px 16px; }
+.banner { display: flex; gap: 12px; align-items: center; padding: 10px 18px; border-radius: 10px; background: var(--secondary-soft); color: var(--secondary); font-size: 18px; font-weight: 500; }
+canvas.anim { display: block; width: 100%; }
+table { border-collapse: collapse; width: 100%; font-size: 19px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+th { font-size: 15px; font-weight: 600; color: var(--muted); letter-spacing: .05em; text-transform: uppercase; }
+td.r, th.r { text-align: right; }
+tr.hl td { color: var(--primary); font-weight: 600; }
+
+/* ---------- the platform sign ---------- */
+.sign { background: var(--panel); border-radius: 14px; padding: 18px 24px; color: var(--panel-ink); font-family: var(--f-dot); font-weight: 900; box-shadow: 0 16px 40px rgba(20,17,19,.28); }
+.sign .hdr, .sign .row { display: grid; grid-template-columns: 44px 1fr 110px 110px; gap: 14px; align-items: center; }
+.sign .hdr { font-family: var(--f-body); font-size: 14px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--panel-dim); padding-bottom: 8px; }
+.sign .hdr span:nth-child(n+3), .sign .min { text-align: right; }
+.sign .row { padding: 9px 0; border-top: 1px solid var(--panel-line); font-size: 28px; }
+.sign .dest { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sign .min { font-variant-numeric: tabular-nums; }
+.sign .ours { color: var(--panel-ours); }
+.sign.live .hdr, .sign.live .row { grid-template-columns: 44px 1fr 130px; }
+.sign .sstat { display: flex; align-items: center; gap: 8px; font-family: var(--f-body); font-size: 13px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--panel-dim); padding-top: 10px; border-top: 1px solid var(--panel-line); }
+.dot-live { width: 9px; height: 9px; border-radius: 50%; background: var(--panel-dim); flex: none; }
+.is-live .dot-live { background: #3ecf6e; box-shadow: 0 0 0 0 rgba(62,207,110,.6); animation: pulse 2s infinite; }
+@keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(62,207,110,0); } 100% { box-shadow: 0 0 0 0 rgba(62,207,110,0); } }
+/* pinned live strip: sits in the slides' top margin, hidden on the title slide (the big sign is there) */
+.live-strip { position: absolute; top: 9px; right: 88px; z-index: 5; height: 42px; display: flex; align-items: center; gap: 14px; padding: 0 16px; border-radius: 10px; background: var(--panel); color: var(--panel-ink); box-shadow: 0 6px 18px rgba(20,17,19,.22); font-family: var(--f-body); font-size: 13px; transition: opacity .3s ease; }
+.live-strip .lbl { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--panel-dim); white-space: nowrap; }
+.live-strip .tr { display: flex; align-items: center; gap: 7px; font-family: var(--f-dot); font-weight: 900; font-size: 19px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.live-strip .bullet { width: 24px; height: 24px; font-size: 14px; }
+body.on-title .live-strip { opacity: 0; pointer-events: none; }
+body.flow.on-title .live-strip { display: none; }
+.sign .row.arr .dest { color: #3ecf6e; }
+.sign .row.arr .min { font-size: 22px; }
+body.flow .live-strip { position: static; margin: 10px 0 0; width: fit-content; max-width: 100%; overflow-x: auto; }
+@media (prefers-reduced-motion: reduce) { .is-live .dot-live { animation: none; } }
+.bullet { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font-family: "Helvetica Neue", Arial, sans-serif; font-weight: 700; font-size: 19px; color: #fff; line-height: 1; flex: none; }
+.b-red { background: #ee352e; } .b-green { background: #00933c; } .b-purple { background: #b933ad; } .b-blue { background: #0039a6; }
+.b-orange { background: #ff6319; } .b-lime { background: #6cbe45; } .b-brown { background: #996633; } .b-grey { background: #808183; }
+.b-yellow { background: #fccc0a; color: #111; } .b-sir { background: #1d2f6f; border-radius: 8px; width: auto; padding: 0 8px; font-size: 15px; }
+.dim { opacity: .2; transition: opacity .3s; }
+
+/* ---------- slide-specific ---------- */
+.title-top { display: grid; grid-template-columns: 1.25fr 1fr; gap: 64px; align-items: center; flex: 1; }
+h1 { font-size: 104px; line-height: .98; letter-spacing: -.01em; color: var(--ink); }
+h1 em { font-style: normal; color: var(--primary); }
+.byline { display: flex; flex-direction: column; gap: 4px; font-size: 22px; color: var(--muted); }
+.byline strong { color: var(--ink); font-weight: 600; }
+.ticker { background: var(--panel); border-radius: 14px; padding: 16px 20px; font-family: var(--f-mono); font-size: 16px; color: var(--panel-ink); display: flex; flex-direction: column; gap: 6px; height: 330px; overflow: hidden; }
+.ticker .feeds { display: flex; gap: 8px; flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px solid var(--panel-line); }
+.ticker .feeds span { font-size: 13px; padding: 3px 9px; border-radius: 6px; background: #2a2427; color: var(--panel-dim); transition: background .2s, color .2s; }
+.ticker .feeds span.hot { background: var(--panel-ours); color: #2b0d18; }
+.ticker .msg { display: grid; grid-template-columns: 86px 26px 1fr; gap: 10px; align-items: center; white-space: nowrap; overflow: hidden; animation: drop .35s ease; }
+.ticker .msg .k { color: var(--panel-dim); font-size: 13px; letter-spacing: .06em; }
+.ticker .msg .k.v { color: var(--panel-ours); }
+.ticker .bullet { width: 24px; height: 24px; font-size: 13px; }
+@keyframes drop { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+.cal { display: grid; grid-template-columns: 130px repeat(7, 1fr); gap: 6px; font-variant-numeric: tabular-nums; }
+.cal .wd { font-size: 14px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .1em; text-align: center; }
+.cal .lab { font-size: 17px; font-weight: 600; display: flex; align-items: center; }
+.cal .d { height: 64px; border-radius: 8px; padding: 6px 10px; font-size: 18px; display: flex; flex-direction: column; justify-content: space-between; background: var(--grid); color: var(--faint); }
+.cal .d i { font-style: normal; font-size: 12px; font-weight: 600; letter-spacing: .03em; }
+.cal .d.h { background: var(--grid); color: var(--muted); }
+.cal .d.tr { background: var(--primary-soft); color: var(--primary); }
+.cal .d.va { background: var(--secondary-soft); color: var(--secondary); }
+.cal .d.te { background: var(--secondary); color: var(--surface); }
+.cal .d.x { background: transparent; }
+.lab .key { width: 16px; height: 16px; }
+.pipe { display: flex; gap: 0; align-items: stretch; }
+.pipe .box { flex: 1; padding: 16px 18px; background: var(--surface); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; position: relative; }
+.pipe .box:first-child { border-radius: 12px 0 0 12px; }
+.pipe .box:last-child { border-radius: 0 12px 12px 0; background: var(--secondary); color: var(--surface); border-color: var(--secondary); }
+.pipe .box b { font-family: var(--f-head); font-size: 24px; }
+.pipe .box span { font-size: 16px; color: var(--muted); }
+.pipe .box:last-child span { color: var(--secondary-soft); }
+.pipe .box.on { background: var(--primary-soft); border-color: var(--primary); }
+.pipe .box .bar2 { height: 5px; border-radius: 3px; background: var(--grid); overflow: hidden; margin-top: 6px; }
+.pipe .box .bar2 i { display: block; height: 100%; width: 0; background: var(--primary); }
+/* input-row slide */
+.feat { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.feat .panel { padding: 16px 20px; gap: 6px; }
+.feat h3 { font-size: 20px; }
+.feat h3 small { font-family: var(--f-body); font-size: 14px; font-weight: 500; color: var(--faint); margin-left: 6px; }
+.kv { display: grid; grid-template-columns: auto auto 1fr; column-gap: 14px; row-gap: 3px; align-items: baseline; font-size: 16px; }
+.kv code { color: var(--ink); }
+.kv .n { font-family: var(--f-mono); font-weight: 500; color: var(--ink); text-align: right; font-variant-numeric: tabular-nums; }
+.kv span:nth-child(3n) { color: var(--muted); }
+/* architecture slide */
+.arch { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 14px; }
+.arch > .panel { padding: 18px 18px 16px; gap: 0; }
+.arch h3 { font-size: 21px; margin-bottom: 4px; }
+.arch .who2 { font-size: 14px; color: var(--faint); margin-bottom: 12px; }
+.arch .blk { border: 1px solid var(--line); border-radius: 10px; padding: 7px 12px; background: var(--bg); }
+.arch .blk b { display: block; font-family: var(--f-head); font-size: 17px; font-weight: 700; color: var(--ink); line-height: 1.25; }
+.arch .blk span { display: block; font-size: 14px; color: var(--muted); line-height: 1.3; }
+.arch .blk.k { border-color: var(--primary); background: var(--primary-soft); }
+.arch .blk.k b { color: var(--primary); }
+.arch .blk.out { background: var(--secondary); border-color: var(--secondary); }
+.arch .blk.out b { color: var(--surface); }
+.arch .blk.out span { color: var(--secondary-soft); }
+.arch .ar { text-align: center; color: var(--faint); font-size: 15px; line-height: 1; padding: 3px 0; }
+.arch .foot { margin-top: auto; padding-top: 12px; font-size: 15px; color: var(--muted); }
+body.flow .feat, body.flow .arch { grid-template-columns: 1fr; }
+.formula { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; font-family: var(--f-head); font-weight: 700; font-size: 34px; }
+.formula .part { padding: 4px 16px; border-radius: 10px; border: 2px solid var(--line); background: var(--surface); }
+.formula .part.p { border-color: var(--primary); color: var(--primary); }
+.rows-live { display: flex; flex-direction: column; }
+.rows-live .r { display: grid; grid-template-columns: 1.5fr .9fr .8fr 1.1fr; gap: 10px; padding: 9px 4px; border-bottom: 1px solid var(--line); font-size: 19px; font-variant-numeric: tabular-nums; animation: drop .35s ease; }
+.rows-live .r.h { font-size: 14px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; animation: none; }
+.rows-live .r span:nth-child(n+2) { text-align: right; }
+.rows-live .yh { color: var(--primary); font-weight: 600; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart text { fill: var(--muted); font-family: var(--f-body); font-size: 15px; }
+.chart text.val { fill: var(--ink); font-weight: 600; font-size: 16px; }
+.chart text.lbl { fill: var(--ink); font-size: 16px; }
+.chart .gridl { stroke: var(--grid); stroke-width: 1; }
+.chart .axis { stroke: var(--line); stroke-width: 1.5; }
+.tip { position: fixed; z-index: 30; pointer-events: none; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font-size: 14px; line-height: 1.5; box-shadow: 0 8px 24px rgba(0,0,0,.16); min-width: 160px; font-variant-numeric: tabular-nums; font-family: var(--f-body); }
+.tip .t { font-weight: 600; margin-bottom: 2px; }
+.tip .k { display: flex; justify-content: space-between; gap: 16px; }
+.lines { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ---------- control bar ---------- */
+.bar { display: flex; align-items: center; gap: 14px; border-top: 1px solid var(--line); background: var(--surface); padding-block: 8px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); font-size: 14px; }
+.bar .nav { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); cursor: pointer; display: grid; place-items: center; flex: none; }
+.bar .nav:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+.bar .nav:disabled { opacity: .35; cursor: default; }
+.bar .nav svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.prog { flex: 1; display: flex; gap: 3px; min-width: 0; }
+.prog button { flex: 1; height: 22px; border: 0; background: transparent; cursor: pointer; padding: 0; position: relative; min-width: 0; }
+.prog button::after { content: ""; position: absolute; left: 0; right: 0; top: 9px; height: 4px; border-radius: 2px; background: var(--line); }
+.prog button.done::after { background: var(--primary-3); }
+.prog button.cur::after { background: var(--primary); top: 8px; height: 6px; }
+.count { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 56px; text-align: center; }
+.sect { color: var(--muted); white-space: nowrap; min-width: 92px; font-weight: 600; }
+.tool { border: 1px solid var(--line); background: var(--bg); border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 13px; color: var(--muted); flex: none; }
+.tool:hover { color: var(--primary); border-color: var(--primary); }
+@media (max-width: 640px) { .sect, .tool.opt { display: none; } }
+@media (prefers-reduced-motion: reduce) { .slide, .slide.on { transition: none; } .ticker .msg, .rows-live .r { animation: none; } }
+
+/* ---------- additions for the Spark deck ---------- */
+:root { --sp3: #a3335f; }
+:root[data-theme="dark"] { --sp3: #cd6189; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --sp3: #cd6189; } }
+.key-dash { width: 18px; height: 0; border-top: 3px dashed var(--g1); border-radius: 0; vertical-align: 4px; background: none !important; }
+.sign .hdr2, .sign .row2 { display: grid; grid-template-columns: 1fr 120px; gap: 14px; }
+.sign .row2 { font-size: 30px; }
+.sign .hdr2 span:last-child { text-align: right; }
+pre.code { margin: 0; background: var(--panel); color: var(--panel-ink); border-radius: 14px; padding: 20px 24px; font-family: var(--f-mono); font-size: 17px; line-height: 1.65; overflow: hidden; white-space: pre; }
+pre.code .c { color: var(--panel-dim); }
+.pipe .box b { font-size: 22px; }
+.pipe .box span { font-size: 15px; line-height: 1.3; }
+.pipe .box span code { font-size: 14px; }
+[data-name="title"] h1 { font-size: 92px; }
+[data-name="experience"] .panel { padding: 30px 32px; gap: 20px; }
+[data-name="experience"] .panel h3 { font-size: 32px; }
+[data-name="experience"] ul.dots { font-size: 25px !important; gap: 20px; }
+[data-name="task"] .panel { padding: 26px 28px; }
+[data-name="task"] .panel h3 { font-size: 30px; }
+[data-name="task"] .panel .small { font-size: 22px; }
+ul.dots.n li::before { background: var(--g1); }
+.slide.on .sign .row2, .slide.on .sign .sstat { animation: drop .5s ease both; }
+.slide.on .sign .row2:nth-of-type(2) { animation-delay: .25s; }
+.slide.on .sign .row2:nth-of-type(3) { animation-delay: .7s; }
+.slide.on .sign .row2:nth-of-type(4) { animation-delay: 1.15s; }
+.slide.on .sign .sstat { animation-delay: 1.5s; }
+.pipe .box { transition: background .3s, border-color .3s; }
+@media (prefers-reduced-motion: reduce) { .slide.on .sign .row2, .slide.on .sign .sstat { animation: none; } }
+[data-name="pipeline"] .pipe .box:last-child { background: var(--surface); color: var(--ink); border-color: var(--line); }
+[data-name="pipeline"] .pipe .box:last-child span { color: var(--muted); }
+[data-name="pipeline"] .pipe .box.on:last-child { background: var(--primary-soft); border-color: var(--primary); }
+.sign .hdr2, .sign .row2 { grid-template-columns: 1fr 170px; }
+[data-name="title"] .sign .min { font-family: var(--f-mono); font-weight: 500; font-size: 30px; letter-spacing: 0; }
+.qs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; font-size: 22px; counter-reset: q; }
+.qs li { counter-increment: q; display: grid; grid-template-columns: 34px 1fr; }
+.qs li::before { content: counter(q); font-family: var(--f-head); font-weight: 700; font-size: 28px; line-height: 1.1; color: var(--primary); }
+.qs .to { display: block; font-size: 16px; color: var(--faint); margin-top: 2px; }
+[data-name="question"] .panel { padding: 36px 38px; gap: 22px; }
+[data-name="question"] .panel h3 { font-size: 34px; }
+[data-name="question"] ul.dots { font-size: 27px !important; gap: 22px; }
+[data-name="question"] .qs { font-size: 27px; gap: 24px; }
+[data-name="question"] .qs li { grid-template-columns: 40px 1fr; }
+[data-name="question"] .qs li::before { font-size: 32px; }
+[data-name="question"] .qs .to { font-size: 18px; margin-top: 4px; }
+[data-name="question"] .g2 { margin-top: 34px; }
+[data-name="data"] table { font-size: 21px; }
+.pq { padding: 24px 26px; gap: 12px; }
+.pq .small { font-size: 17px; }
+.pq .stats { gap: 40px; }
+.pq .stat .v { font-size: 48px; }
+.pq .stat .l { font-size: 16px; }
+[data-name="pipeline"] pre.code { font-size: 15px; line-height: 1.55; }
+pre.code .cl { display: block; margin: 0 -12px; padding: 0 10px; border-left: 2px solid transparent; border-radius: 4px; transition: background .3s, border-color .3s; }
+[data-name="pipeline"] pre.code { position: relative; }
+[data-name="pipeline"] pre.code.held::after { content: "paused"; position: absolute; top: 12px; right: 16px; font-size: 12px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--panel-dim); color: var(--panel-dim); }
+pre.code .cl.hot { background: rgba(224,108,150,.2); border-left-color: #e06c96; }
+.pipe .box .tag { position: absolute; top: 14px; right: 12px; font-style: normal; font-family: var(--f-mono); font-size: 12px; line-height: 1; padding: 4px 8px; border-radius: 999px; border: 1.5px dashed var(--muted); color: var(--muted); background: var(--surface); }
+.pipe .box.plan { border-style: dashed; border-color: var(--primary); background: var(--surface); }
+.pipe .box.ran .tag { border-style: solid; border-color: var(--primary); color: var(--primary); }
+.tbar { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.tbar h3 { font-size: 21px; margin-bottom: 4px; }
+.tb-row { display: flex; gap: 2px; height: 34px; }
+.tb-row i { display: block; height: 100%; transition: flex-grow 1.8s cubic-bezier(.2,.7,.2,1); cursor: default; }
+.tb-prep { flex: 0 0 5px; background: var(--g3); border-radius: 4px 0 0 4px; }
+.tb-train { flex: 1390 1 0; background: var(--primary); }
+.tb-rest { flex: 195 1 0; background: var(--g1); border-radius: 0 4px 4px 0; }
+.tbar.pre .tb-train, .tbar.pre .tb-rest { flex-grow: 0.001; }
+.tb-top, .tb-bot { font-size: 16px; color: var(--muted); }
+.tb-top { display: flex; align-items: flex-end; gap: 8px; }
+.tb-tick { width: 2px; height: 18px; background: var(--g3); margin-left: 1px; }
+.tb-bot { display: flex; justify-content: space-between; }
+.tb-bot b, .tb-top b { color: var(--ink); font-weight: 600; }
+.g-fit { display: grid; grid-template-columns: 2.1fr 1fr; gap: 40px; align-items: center; margin-top: 4px; }
+.fit-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 28px; }
+.fit-stats .stat .v { font-size: 48px; }
+.fit-stats .stat .l { font-size: 16px; }
+#ch-bins text.in { font-family: var(--f-mono); font-size: 14px; fill: var(--ink); }
+#ch-bins text.hd { fill: var(--ink); font-weight: 600; font-size: 16px; }
+#ch-bins text.seg { fill: var(--surface); font-family: var(--f-mono); font-size: 12px; }
+#ch-bins text.off { font-family: var(--f-mono); font-size: 12px; }
+</style>
+</head>
+<body>
+
+<div class="viewport" id="viewport">
+<div class="stage" id="stage">
+
+<!-- 1 · title -->
+<section class="slide" data-name="title" data-sect="Intro">
+  <div class="eyebrow"><b>Big Data Computing · Fall 2026</b> Final exam · Practical project</div>
+  <div class="title-top">
+    <div class="stack" style="gap:28px">
+      <h1>Six months of subway data on <em>Apache Spark</em></h1>
+      <p class="lead" style="font-size:28px">Training a subway arrival model in Scala on 3.5× more data: how Spark splits the work, what it costs, and whether it pays off.</p>
+      <div class="byline"><strong>Yared Tsegaye Gizaw</strong><span>Fordham University</span></div>
+    </div>
+    <div class="stack" style="gap:12px">
+      <div class="sign" role="img" aria-label="The six-month run: 10.9 million training rows, 3.7 GB cached in memory, 23 minutes of training">
+        <div class="hdr hdr2"><span>Six-month run · at a glance</span><span></span></div>
+        <div class="row row2"><span class="dest">Training rows</span><span class="min ours">10.9 M</span></div>
+        <div class="row row2"><span class="dest">Cached in memory</span><span class="min ours">3.7 GB</span></div>
+        <div class="row row2"><span class="dest">Training time</span><span class="min ours">23 min</span></div>
+        <div class="sstat">Spark 4.3 · Scala 2.13 · 18 cores · one machine</div>
+      </div>
+      <p class="tiny">Data: MTA GTFS-Realtime feeds and subwaydata.nyc, May to November 2026.</p>
+    </div>
+  </div>
+  <div class="wide"><canvas class="anim" id="cv-title" style="height:150px" aria-label="Animated D line with trains moving north"></canvas></div>
+</section>
+
+<!-- 2 · question -->
+<section class="slide" data-name="question" data-sect="Intro">
+  <div class="eyebrow"><b>Intro</b> The question</div>
+  <h2>From one week on one machine to six months in Spark</h2>
+  <div class="g2 fill">
+    <div class="panel n">
+      <h3>Where this starts: my Deep Learning project</h3>
+      <ul class="dots" style="font-size:22px">
+        <li>We predicted NYC subway arrivals and beat the MTA's own countdown clocks.</li>
+        <li>One model, <b>B2</b>, was gradient-boosted trees in scikit-learn.</li>
+        <li>B2 trained on <b>one week</b>: 3.2 M rows, held in memory on one machine.</li>
+        <li>B2's trees never saw the six months of history.</li>
+      </ul>
+    </div>
+    <div class="panel p">
+      <h3>This project: the same model in Spark, written in Scala</h3>
+      <ol class="qs">
+        <li><span>How does Spark divide reading, preparing and training, and where does the time go?<span class="to">“How Spark splits the work” → slides 5–7</span></span></li>
+        <li><span>How do time and memory grow with <b>more data</b>, and with <b>more cores</b>?<span class="to">“Scaling up” → slides 8–10</span></span></li>
+        <li><span>Does six months of history pay for its cost in better predictions?<span class="to">“Is history worth it?” → slide 11</span></span></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<!-- 3 · data -->
+<section class="slide" data-name="data" data-sect="Data">
+  <div class="eyebrow"><b>Data</b> Files and splits</div>
+  <h2>Six months of history, then three weeks we recorded</h2>
+  <div class="chart wide" id="ch-timeline" style="margin-top:26px"></div>
+  <div class="fill" style="margin-top:18px">
+    <div class="stack" style="gap:0">
+    <table>
+      <thead><tr><th>File</th><th>Period</th><th>Role</th><th class="r">Rows</th><th class="r">MB</th><th class="r">Row groups</th></tr></thead>
+      <tbody>
+        <tr><td>history</td><td>May 1 – Oct 30</td><td>added history</td><td class="r">7,783,565</td><td class="r">299</td><td class="r">183</td></tr>
+        <tr><td>train</td><td>Oct 31 – Nov 7</td><td>training week</td><td class="r">3,162,329</td><td class="r">129</td><td class="r">4</td></tr>
+        <tr><td>val</td><td>Nov 8 – 14</td><td>validation</td><td class="r">2,826,215</td><td class="r">115</td><td class="r">3</td></tr>
+        <tr><td>test</td><td>Nov 15 – 21</td><td>test, scored once</td><td class="r">2,814,679</td><td class="r">110</td><td class="r">8</td></tr>
+      </tbody>
+    </table>
+    <p class="tiny" style="margin-top:10px">Sources: the subwaydata.nyc arrival archive (history) and the MTA's GTFS-Realtime feeds, which we recorded every 30 s (train, val, test).</p>
+    </div>
+  </div>
+</section>
+
+<!-- 4 · task -->
+<section class="slide" data-name="task" data-sect="Data">
+  <div class="eyebrow"><b>Data</b> What one row is</div>
+  <h2>One row = one train, one later stop, one moment</h2>
+  <p class="lead">At a moment <i>p</i>, predict when a train reaches a stop up to 30 minutes ahead, using only what was known at <i>p</i>. The model learns a correction to the typical travel time.</p>
+  <div class="formula" aria-label="predicted arrival equals last stop time plus typical travel time plus the model's correction">
+    <span>predicted arrival</span><span>=</span><span class="part">last stop time <i>t</i></span><span>+</span><span class="part">typical time <code>base</code></span><span>+</span><span class="part p">correction ŷ</span>
+  </div>
+  <div class="wide"><canvas class="anim" id="cv-task" style="height:190px" aria-label="A train moving along the line: its last stop and a target stop four stops ahead"></canvas></div>
+  <p class="note-box" style="margin-top:18px">23 inputs per row, about the trip, the train's own delay and the train ahead: the same rows and inputs as B2. What changes here is how much training data there is, and where it is computed.</p>
+</section>
+
+<!-- Q1 · reading: Parquet -->
+<section class="slide" data-name="parquet" data-sect="Question 1">
+  <div class="eyebrow"><b>Question 1 · How Spark splits the work</b><span class="arr">→</span>How Spark reads the data</div>
+  <h2>Parquet lets Spark read less: fewer columns, fewer days</h2>
+  <div class="g2 fill">
+    <div class="panel pq">
+      <h3>Read only the columns the job needs</h3>
+      <p class="small">Parquet stores the data column by column. The script asks for 28 columns, so the reader never touches the other 3.</p>
+      <div class="chart" id="ch-cols"></div>
+      <div class="stats">
+        <div class="stat"><span class="v num">28<small>of 31</small></span><span class="l">columns read</span></div>
+        <div class="stat"><span class="v n num">428<small>MB</small></span><span class="l">on disk, compressed (3.7 GB in memory)</span></div>
+      </div>
+    </div>
+    <div class="panel pq">
+      <div class="ctl" style="justify-content:space-between"><h3>Skip days outside the window</h3><div class="seg" role="group" aria-label="History window" id="pq-seg"></div></div>
+      <p class="small">History is stored in date order, one chunk (row group) per day, each labelled with its first and last time. Spark passes the window down to the reader, which skips chunks that cannot match without opening them.</p>
+      <div class="chart" id="ch-days"></div>
+      <div class="stats">
+        <div class="stat"><span class="v num" id="pq-read">31<small>of 183</small></span><span class="l">day chunks read</span></div>
+        <div class="stat"><span class="v n num" id="pq-skip">152</span><span class="l">skipped, never opened</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 5 · pipeline -->
+<section class="slide" data-name="pipeline" data-sect="Question 1">
+  <div class="eyebrow"><b>Question 1 · How Spark splits the work</b><span class="arr">→</span>Where the time goes</div>
+  <h2>Lazy plans, then a few big passes over the data</h2>
+  <div class="pipe">
+    <div class="box lazy"><em class="tag">plan only</em><b>Read</b><span><code>read.parquet</code>, 28 columns, days skipped</span><div class="bar2"><i></i></div></div>
+    <div class="box lazy"><em class="tag">plan only</em><b>Prepare</b><span><code>union</code>, flags, <code>StringIndexer</code>, <code>VectorAssembler</code></span><div class="bar2"><i></i></div></div>
+    <div class="box"><b>Cache</b><span><code>cache</code> + <code>count</code>: 36 partitions · 8 s</span><div class="bar2"><i></i></div></div>
+    <div class="box"><b>Train</b><span><code>GBTRegressor.fit</code>, 300 trees · 1,390 s</span><div class="bar2"><i></i></div></div>
+    <div class="box"><b>Validate</b><span><code>evaluateEachIteration</code>: best tree count</span><div class="bar2"><i></i></div></div>
+    <div class="box"><b>Write</b><span>UDF, <code>coalesce(1)</code>, Parquet · with Validate 200 s</span><div class="bar2"><i></i></div></div>
+  </div>
+  <div class="g2 fill">
+    <pre class="code" aria-label="Scala code from SubwayGBT.sc: transformations build a plan, actions run it"><span class="c">// simplified from SubwayGBT.sc, sections 4–8</span>
+<span class="cl" data-k="plan"><span class="c">// transformations: only build a plan</span>
+val history_in_window = read_split("history")
+  .where(col("p") &gt;= history_window_start
+      &amp;&amp; col("p") &lt; training_week_start)
+val training_rows_all =
+  training_week.unionByName(history_in_window)
+val training_data =
+  add_feature_vector(fill_missing_values(training_rows_all))
+    .select(col("features"), training_label.as("label"))
+    .cache()</span>
+<span class="cl" data-k="count"><span class="c">// actions: run it</span>
+training_data.count()               <span class="c">// pass 1: into memory</span></span><span class="cl" data-k="fit">val model = gbt.fit(training_data)  <span class="c">// ≈ 1,800 passes</span></span></pre>
+    <div class="stack" style="gap:14px">
+      <table>
+        <tbody>
+          <tr><td>Spark</td><td>4.3.0 (Homebrew), Scala 2.13, Java 21</td></tr>
+          <tr><td>Mode</td><td><code>local[*]</code>: driver and executors in one JVM, 16 GB</td></tr>
+          <tr><td>Machine</td><td>One machine: 18 cores (6 performance), 24 GB</td></tr>
+          <tr><td>Partitions</td><td>18 for the week; a union keeps both sides, so 36 with history</td></tr>
+        </tbody>
+      </table>
+      <div class="tbar" role="img" aria-label="Where the 6-month run's 1,595 seconds go: read, prepare and cache 8 s (under 1%), train 1,390 s (87%), validate and write about 200 s (12%)">
+        <h3>Where the 6-month run's 1,595 s go</h3>
+        <div class="tb-top"><span class="tb-tick"></span><span>Read + prepare + cache · <b class="num">8 s</b>, under 1%</span></div>
+        <div class="tb-row">
+          <i class="tb-prep" data-tip="Read + prepare + cache|8 s|under 1%"></i>
+          <i class="tb-train" data-tip="Train (gbt.fit)|1,390 s|87%"></i>
+          <i class="tb-rest" data-tip="Validate + write|about 200 s|12%"></i>
+        </div>
+        <div class="tb-bot"><span>Train · <b class="num">1,390 s</b>, 87%</span><span>Validate + write · <b class="num">~200 s</b>, 12%</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 6 · inside fit -->
+<section class="slide" data-name="fit" data-sect="Question 1">
+  <div class="eyebrow"><b>Question 1 · How Spark splits the work</b><span class="arr">→</span>Inside <code>GBTRegressor.fit</code></div>
+  <h2>Rows stay put; only small tables move</h2>
+  <div class="wide"><canvas class="anim" id="cv-fit" style="height:380px" aria-label="Animation: each partition scans its rows and fills a small table of sums, the tables are merged with reduceByKey, the driver picks the best split for each node, and the tree grows one level"></canvas></div>
+  <div class="g-fit">
+    <div class="chart" id="ch-bins"></div>
+    <div class="stats fit-stats">
+      <div class="stat"><span class="v num">6</span><span class="l">passes per tree, one per level</span></div>
+      <div class="stat"><span class="v num">1,800</span><span class="l">passes in all (300 × 6)</span></div>
+      <div class="stat"><span class="v n num">300</span><span class="l">trees, built one after another</span></div>
+      <div class="stat"><span class="v n num">128</span><span class="l">bins at most per input</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- 7 · scaling with data -->
+<section class="slide" data-name="scaling" data-sect="Question 2">
+  <div class="eyebrow"><b>Question 2 · Scaling up</b><span class="arr">→</span>More data</div>
+  <h2>Time and memory grow in step with the rows</h2>
+  <div class="g2 fill">
+    <div class="stack" style="gap:8px">
+      <h3>Training time, 300 trees</h3>
+      <p class="small">Seconds, all 18 cores</p>
+      <div class="chart" id="ch-hist-time"></div>
+    </div>
+    <div class="stack" style="gap:8px">
+      <h3>Training data cached in memory</h3>
+      <p class="small">GB, as logged by each run</p>
+      <div class="chart" id="ch-mem"></div>
+    </div>
+  </div>
+  <div class="stats">
+    <div class="stat"><span class="v num">4.0<small>×</small></span><span class="l">the fit time for 3.5× the rows</span></div>
+    <div class="stat"><span class="v num">340<small>B</small></span><span class="l">per row in memory, at every size</span></div>
+    <div class="stat"><span class="v n num">8.5<small>×</small></span><span class="l">larger in memory than in Parquet</span></div>
+    <div class="stat"><span class="v n num">200<small>s</small></span><span class="l">fixed cost per run: 35% of the 1-week run, 13% of 6 months</span></div>
+  </div>
+</section>
+
+<!-- 8 · cores -->
+<section class="slide" data-name="speed" data-sect="Question 2">
+  <div class="eyebrow"><b>Question 2 · Scaling up</b><span class="arr">→</span>More cores</div>
+  <h2>More cores help, but only up to about 3×</h2>
+  <div class="g21 fill">
+    <div class="stack" style="gap:8px">
+      <h3>Same job on 1 to 18 cores</h3>
+      <p class="small">Fit time in seconds · 4.5 M rows, 10 trees · above each bar: speedup over 1 core</p>
+      <div class="chart" id="ch-speed"></div>
+      <div class="legend"><span><span class="key" style="background:var(--primary)"></span>Measured</span><span><span class="key key-dash"></span>Amdahl's law, 20% serial</span></div>
+    </div>
+    <div class="stack" style="gap:18px">
+      <div class="panel">
+        <h3>Amdahl's law</h3>
+        <p class="small" style="font-size:20px">With a serial share <i>s</i>, <i>n</i> cores give at most<br><b>1 / (<i>s</i> + (1 − <i>s</i>) / <i>n</i>)</b>.<br>The measurements fit <i>s</i> of about 0.2.</p>
+      </div>
+      <ul class="dots" style="font-size:19px">
+        <li><b>Serial work on the driver:</b> picking splits, starting each pass, collecting results.</li>
+        <li><b>8 → 18 cores got slower:</b> the extra 10 are efficiency cores, and more tasks mean more coordination.</li>
+      </ul>
+      <div class="stat"><span class="v n num">5<small>×</small></span><span class="l">the most any number of cores could give, with <i>s</i> = 0.2</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- 10 · one machine -->
+<section class="slide" data-name="scale" data-sect="Question 2">
+  <div class="eyebrow"><b>Question 2 · Scaling up</b><span class="arr">→</span>When the data outgrows one machine</div>
+  <h2>At 11 M rows, Spark is the slower tool, but not for long</h2>
+  <div class="g2 fill">
+    <div class="stack" style="gap:16px">
+      <table>
+        <thead><tr><th></th><th>scikit-learn (B2)</th><th>Spark MLlib</th></tr></thead>
+        <tbody>
+          <tr><td>Training week</td><td>500 trees in 77 s*</td><td>300 trees in 348 s</td></tr>
+          <tr><td>Data larger than memory</td><td>fails</td><td>spills to disk</td></tr>
+          <tr><td>More machines</td><td>no</td><td>change the master URL</td></tr>
+          <tr class="hl"><td>Best for</td><td>data that fits in RAM</td><td>data that does not</td></tr>
+        </tbody>
+      </table>
+      <p class="small">* on a different machine. Spark pays for planning, coordinating 1,800 passes and starting tasks.</p>
+      <p class="note-box">The history is a 15% sample of trips. With every trip, six months would be at least 52 M rows.</p>
+    </div>
+    <div class="stack" style="gap:10px">
+      <h3>Cached training data vs this machine</h3>
+      <p class="small">GB · full archive estimated at the measured 340 bytes per row</p>
+      <div class="chart" id="ch-fullmem"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 9 · results -->
+<section class="slide" data-name="results" data-sect="Question 3">
+  <div class="eyebrow"><b>Question 3 · Is history worth it?</b><span class="arr">→</span>Test error vs cost</div>
+  <h2>All Spark models beat the clock, but history buys only half a second</h2>
+  <div class="g2 fill">
+    <div class="stack" style="gap:10px">
+      <div class="ctl" style="justify-content:space-between"><h3>Test-week error by model</h3><div class="seg" role="group" aria-label="Horizon" id="rs-seg"></div></div>
+      <p class="small" id="rs-sub"></p>
+      <div class="chart" id="ch-overall"></div>
+    </div>
+    <div class="stack" style="gap:8px">
+      <h3>Spark test error by training rows</h3>
+      <p class="small">Mean absolute error, seconds · axis starts at 60</p>
+      <div class="chart" id="ch-hist-mae"></div>
+    </div>
+  </div>
+  <div class="stats">
+    <div class="stat"><span class="v num">−25<small>%</small></span><span class="l">Spark vs the MTA clock (63.3 vs 84.6 s)</span></div>
+    <div class="stat"><span class="v num">−0.5<small>s</small></span><span class="l">from six months of history (−0.8%)</span></div>
+    <div class="stat"><span class="v n num">4<small>×</small></span><span class="l">the training time for it</span></div>
+    <div class="stat"><span class="v n num">3.4<small>×</small></span><span class="l">the memory</span></div>
+  </div>
+</section>
+
+<!-- 11 · experience -->
+<section class="slide" data-name="experience" data-sect="Wrap-up">
+  <div class="eyebrow"><b>Wrap-up</b> First-hand experience with Spark and Scala</div>
+  <h2>Easy with data, strict about code that ships to tasks</h2>
+  <div class="g2 fill">
+    <div class="panel p">
+      <h3>What worked well</h3>
+      <ul class="dots" style="font-size:21px">
+        <li><b>DataFrame API:</b> reading, windowing and preparing 11 M rows in a few lines of Scala, with no intermediate files.</li>
+        <li><b>Caching:</b> <code>cache</code> + <code>count</code> made about 1,800 passes (300 trees × 6 levels) run from memory.</li>
+        <li><b>Predictable cost:</b> time and memory grew with the rows, so small tests forecast big runs.</li>
+        <li><b>One script:</b> environment variables drove every run through <code>spark-shell -i</code>.</li>
+      </ul>
+    </div>
+    <div class="panel n">
+      <h3>What was difficult</h3>
+      <ul class="dots n" style="font-size:21px">
+        <li><b>"Task not serializable":</b> a top-level UDF captured the whole script; inside a function it captured only the trees.</li>
+        <li><b>One output file:</b> Spark writes a part file per partition, so it took <code>coalesce(1)</code> and the Hadoop <code>FileSystem</code> API.</li>
+        <li><b>MLlib gaps:</b> no usable absolute loss, early stopping that quit after 1–17 trees, no way to keep the first <i>k</i> trees.</li>
+        <li><b>One machine:</b> speedup stopped at 3×.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 13 · thanks -->
+<section class="slide" data-name="thanks" data-sect="Wrap-up">
+  <div class="stack fill" style="justify-content:center;gap:22px">
+    <h1>Thank you</h1>
+    <p class="lead">Questions?</p>
+    <div class="byline"><strong>Yared Tsegaye Gizaw</strong><span>Spark 4.3 · Scala 2.13 · code: spark/SubwayGBT.sc</span><span>Data: MTA GTFS-Realtime · subwaydata.nyc · rows from github.com/Yared-betsega/NYC-subway-arrival-prediction</span></div>
+  </div>
+  <div class="wide"><canvas class="anim" id="cv-thanks" style="height:150px" aria-hidden="true"></canvas></div>
+</section>
+
+</div>
+</div>
+
+<nav class="bar" aria-label="Slides">
+  <button class="nav" id="prev" type="button" aria-label="Previous slide"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <span class="sect" id="sect"></span>
+  <div class="prog" id="prog"></div>
+  <span class="count" id="count"></span>
+  <button class="tool opt" id="theme" type="button">Theme</button>
+  <button class="tool opt" id="full" type="button">Full screen</button>
+  <button class="nav" id="next" type="button" aria-label="Next slide"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+</nav>
+<div class="tip" id="tip" hidden></div>
+
+<script>
+(() => {
+'use strict';
+const NS = 'http://www.w3.org/2000/svg';
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const root = document.documentElement;
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let current = null;
+function el(tag, attrs = {}, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function txt(parent, x, y, s, attrs = {}) { const t = el('text', { x, y, ...attrs }, parent); t.textContent = s; return t; }
+
+let TK = {};
+function readTokens() {
+  const cs = getComputedStyle(root);
+  for (const k of ['bg','surface','ink','muted','faint','line','grid','primary','primary-2','primary-3','primary-soft','secondary','secondary-2','secondary-soft','g1','g2','g3'])
+    TK[k] = cs.getPropertyValue('--' + k).trim();
+}
+readTokens();
+
+/* ---------- canvas helper ---------- */
+function fit(cv) {
+  const w = cv.offsetWidth, h = cv.offsetHeight;
+  if (!w || !h) return null;
+  const r = cv.getBoundingClientRect();
+  const sc = (r.width / w) * (devicePixelRatio || 1);
+  const bw = Math.round(w * sc), bh = Math.round(h * sc);
+  if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; }
+  const c = cv.getContext('2d');
+  c.setTransform(sc, 0, 0, sc, 0, 0);
+  c.clearRect(0, 0, w, h);
+  return [c, w, h];
+}
+function rrect(c, x, y, w, h, r) { c.beginPath(); c.roundRect ? c.roundRect(x, y, w, h, r) : c.rect(x, y, w, h); }
+
+/* ---------- train simulator (D line, northbound), from the Deep Learning deck ---------- */
+const D_STOPS = ['W 4 St', '34 St', '42 St', '47–50 Sts', '7 Av', '59 St', '125 St', '145 St', '155 St', '161 St', '167 St', '170 St', '174–175 Sts', 'Tremont Av', '182–183 Sts', 'Fordham Rd'];
+const D_SEG = [1.6, 0.7, 0.6, 0.6, 0.8, 2.8, 1.1, 0.8, 0.9, 0.8, 0.6, 0.7, 0.8, 0.6, 0.6];
+class Sim {
+  constructor(first, n, ps, o = {}) {
+    this.first = first; this.n = n; this.seg = D_SEG.slice(first, first + n - 1);
+    this.v = o.v ?? 0.42; this.dwell = o.dwell ?? 1.0; this.gap = o.gap ?? 0.75; this.spacing = o.spacing ?? 1.7;
+    this.trains = ps.map((p, id) => ({ id, p, dw: 0 }));
+    this.cum = [0]; this.seg.forEach(x => this.cum.push(this.cum.at(-1) + x));
+  }
+  names() { return D_STOPS.slice(this.first, this.first + this.n); }
+  frac(p) {
+    const L = this.cum.at(-1);
+    if (p <= 0) return p * (this.seg[0] / L);
+    if (p >= this.n - 1) return 1 + (p - this.n + 1) * (this.seg.at(-1) / L);
+    const i = Math.floor(p); return (this.cum[i] + (p - i) * this.seg[i]) / L;
+  }
+  step(dt) {
+    const ts = [...this.trains].sort((a, b) => b.p - a.p);
+    ts.forEach((t, i) => {
+      if (t.dw > 0) { t.dw -= dt; return; }
+      const sl = t.p < 0 ? this.seg[0] : this.seg[Math.min(this.seg.length - 1, Math.floor(t.p))];
+      let np = t.p + this.v * dt / sl;
+      if (i > 0) np = Math.min(np, ts[i - 1].p - this.gap);
+      const next = Math.floor(t.p + 1e-9) + 1;
+      if (next >= 0 && t.p < next && np >= next) { np = next; t.dw = this.dwell; }
+      if (np > t.p) t.p = np;
+    });
+    for (const t of this.trains) {
+      if (t.p >= this.n - 1 && t.dw <= 0) {
+        const minP = Math.min(...this.trains.map(u => u.p));
+        t.p = Math.min(-0.6, minP - this.spacing); t.dw = 0;
+      }
+    }
+  }
+}
+function drawTrack(c, sim, x0, x1, y, o = {}) {
+  const X = p => x0 + (x1 - x0) * sim.frac(p);
+  c.lineCap = 'round';
+  c.strokeStyle = TK.g2; c.lineWidth = 5;
+  c.beginPath(); c.moveTo(x0 - 30, y); c.lineTo(x1 + 30, y); c.stroke();
+  c.font = `${o.fs || 14}px "IBM Plex Sans", Arial, sans-serif`; c.textAlign = 'center';
+  sim.names().forEach((n, i) => {
+    const x = X(i);
+    c.fillStyle = TK.surface; c.strokeStyle = (o.hi || {})[i] || TK.g1; c.lineWidth = 2.5;
+    c.beginPath(); c.arc(x, y, 7, 0, Math.PI * 2); c.fill(); c.stroke();
+    c.fillStyle = (o.hi || {})[i] ? TK.ink : TK.muted;
+    c.fillText(n, x, y + (o.alternate && i % 2 ? 52 : 32));
+  });
+  return X;
+}
+function drawTrain(c, x, y, fill, w = 40, h = 18) {
+  c.fillStyle = fill; c.strokeStyle = TK.surface; c.lineWidth = 2.5;
+  rrect(c, x - w / 2, y - h / 2, w, h, 5); c.fill(); c.stroke();
+  c.fillStyle = TK.surface; c.globalAlpha = .55;
+  for (let k = -1; k <= 1; k++) c.fillRect(x + k * 11 - 4, y - 4, 8, 5);
+  c.globalAlpha = 1;
+}
+function pill(c, x, y, s, bg, fg) {
+  c.font = '600 14px "IBM Plex Sans", Arial, sans-serif';
+  const w = c.measureText(s).width + 20;
+  c.fillStyle = bg; rrect(c, x - w / 2, y - 13, w, 26, 13); c.fill();
+  c.fillStyle = fg; c.textAlign = 'center'; c.fillText(s, x, y + 5);
+}
+
+/* ---------- animation registry ---------- */
+const anims = {};
+let last = 0;
+function loop(now) {
+  const dt = Math.min(.05, (now - last) / 1000 || 0); last = now;
+  const a = anims[current];
+  if (a) a(dt, now);
+  if (!reduced) requestAnimationFrame(loop);
+}
+function kick() { if (reduced) { const a = anims[current]; if (a) a(0, performance.now()); } }
+
+/* title + thanks: the whole D line, the Spark train in maroon */
+function lineStrip(id, star) {
+  const sim = new Sim(0, 16, [-0.5, 1.8, 4.2, 6.4, 8.9, 11.3, 13.6], { v: .5, dwell: .9 });
+  for (let k = 0; k < 200; k++) sim.step(.05);
+  return dt => {
+    sim.step(dt);
+    const f = fit($(id)); if (!f) return; const [c, w, h] = f;
+    const y = h * .36;
+    const X = drawTrack(c, sim, 50, w - 50, y, { fs: 13, alternate: true });
+    sim.trains.forEach(t => { if (t.p > -0.7) drawTrain(c, X(t.p), y, t.id === star ? TK.primary : TK.g1); });
+    c.textAlign = 'right'; c.fillStyle = TK.faint; c.font = '13px "IBM Plex Sans", Arial, sans-serif';
+    c.fillText('D line, northbound →', w - 20, h - 8);
+  };
+}
+anims.title = lineStrip('#cv-title', 3);
+anims.thanks = lineStrip('#cv-thanks', 2);
+
+/* task: one train, its last stop t, and a target stop 4 stops ahead */
+anims.task = (() => {
+  const sim = new Sim(4, 10, [0.2, -1.6, 3.2, 6.1], { v: .45, dwell: 1.1, spacing: 2.4 });
+  const me = sim.trains[0];
+  return dt => {
+    sim.step(dt);
+    const f = fit($('#cv-task')); if (!f) return; const [c, w, h] = f;
+    const y = h * .42;
+    const a = Math.max(0, Math.floor(me.p + 1e-9)), b = Math.min(sim.n - 1, a + 4);
+    const X = drawTrack(c, sim, 60, w - 60, y, { fs: 14, hi: { [a]: TK.primary, [b]: TK.secondary } });
+    if (me.p >= 0) {
+      pill(c, X(a), y - 44, 'last stop · t', TK['primary-soft'], TK.primary);
+      pill(c, X(b), y - 44, 'target stop', TK['secondary-soft'], TK.secondary);
+      c.strokeStyle = TK.primary; c.lineWidth = 2; c.setLineDash([6, 5]);
+      c.beginPath(); c.moveTo(X(a), y + 52); c.lineTo(X(b), y + 52); c.stroke(); c.setLineDash([]);
+      [X(a), X(b)].forEach(x => { c.beginPath(); c.moveTo(x, y + 45); c.lineTo(x, y + 59); c.stroke(); });
+      c.font = '600 15px "IBM Plex Sans", Arial, sans-serif'; c.fillStyle = TK.primary; c.textAlign = 'center';
+      c.fillText('typical time base + correction ŷ', (X(a) + X(b)) / 2, y + 78);
+    }
+    sim.trains.forEach(t => { if (t.p > -0.7) drawTrain(c, X(t.p), y, t === me ? TK.primary : TK.g1); });
+  };
+})();
+
+/* pipeline: Read and Prepare only build a plan; count() runs them with Cache; then Train, Validate, Write */
+anims.pipeline = (() => {
+  const boxes = $$('[data-name="pipeline"] .pipe .box');
+  const code = k => $(`[data-name="pipeline"] .cl[data-k="${k}"]`);
+  const STEP = 2, PLAN = 2 * STEP, RUN = 2.6, END = PLAN + RUN + 3 * STEP, LOOP = END + 3;
+  const code_box = $('[data-name="pipeline"] pre.code');
+  let tm = 0, held = false;                    // hovering the code pauses the animation
+  code_box.onmouseenter = () => { held = true; code_box.classList.add('held'); };
+  code_box.onmouseleave = () => { held = false; code_box.classList.remove('held'); };
+  return dt => {
+    tm = reduced ? END - .01 : (tm + (held ? 0 : dt)) % LOOP;
+    const planning = tm < PLAN, running = tm >= PLAN && tm < PLAN + RUN;
+    const qRun = Math.min(1, Math.max(0, (tm - PLAN) / RUN));
+    const later = Math.floor((tm - PLAN - RUN) / STEP), qLater = ((tm - PLAN - RUN) % STEP) / STEP;
+    boxes.forEach((b, j) => {
+      let fill = 0, on = false;
+      if (j < 2) {                                // Read, Prepare: plan only until count()
+        b.classList.toggle('plan', planning && tm >= j * STEP);
+        b.classList.toggle('ran', !planning);
+        $('.tag', b).textContent = planning ? 'plan only' : 'runs at count()';
+        on = running; fill = planning ? 0 : qRun;
+      } else if (j === 2) { on = running; fill = planning ? 0 : qRun; }
+      else { const k = j - 3; on = tm >= PLAN + RUN && later === k; fill = tm < PLAN + RUN ? 0 : later > k ? 1 : later === k ? qLater : 0; }
+      b.classList.toggle('on', on);
+      $('.bar2 i', b).style.width = fill * 100 + '%';
+    });
+    code('plan').classList.toggle('hot', planning);
+    code('count').classList.toggle('hot', running);
+    code('fit').classList.toggle('hot', tm >= PLAN + RUN && later === 0);
+  };
+})();
+
+/* fit: how MLlib grows one tree level across partitions */
+anims.fit = (() => {
+  const P = 6, BINS = 8, LV = 6, D = 2.8;
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  let H = [];
+  const newH = () => { H = Array.from({ length: P }, () => Array.from({ length: BINS }, () => .2 + .8 * rnd())); };
+  newH();
+  let tm = 0, tree = 1, level = 0;   // level 0..5 = splitting nodes at that depth; 6 = tree finished
+  const cl = v => Math.max(0, Math.min(1, v));
+  const font = (s, wt = 400) => `${wt} ${s}px "IBM Plex Sans", Arial, sans-serif`;
+  function hist(c, x, y, vals, bw, hmax, fill, k = 1) {   // bars on baseline y
+    c.fillStyle = fill;
+    vals.forEach((v, i) => { const hh = Math.max(1, v * hmax * k); rrect(c, x + i * (bw + 2), y - hh, bw, hh, 2); c.fill(); });
+  }
+  function box(c, x, y, w, h, on, title, sub) {
+    c.fillStyle = on ? TK['primary-soft'] : TK.surface; c.strokeStyle = on ? TK.primary : TK.line; c.lineWidth = on ? 2.5 : 1.5;
+    rrect(c, x, y, w, h, 12); c.fill(); c.stroke();
+    c.textAlign = 'center'; c.fillStyle = on ? TK.primary : TK.ink; c.font = font(19, 600); c.fillText(title, x + w / 2, y + 30);
+    c.fillStyle = TK.muted; c.font = font(14); sub.forEach((s, i) => c.fillText(s, x + w / 2, y + 52 + i * 18));
+  }
+  return dt => {
+    if (reduced) { tm = D * .9; level = 2; tree = 1; }
+    else {
+      tm += dt;
+      if (tm >= D) { tm -= D; level++; newH(); if (level > LV) { level = 0; tree = tree % 300 + 1; } }
+    }
+    const f = fit($('#cv-fit')); if (!f) return; const [c, w, h] = f;
+    const q = tm / D, done = level === LV;
+    const scan = done ? 0 : cl(q / .32), fly = done ? 0 : cl((q - .32) / .22), merge = done ? 0 : cl((q - .54) / .14);
+    const pick = done ? 0 : cl((q - .68) / .14), growQ = done ? 1 : cl((q - .82) / .18);
+    const phase = done ? 4 : q < .32 ? 0 : q < .54 ? 1 : q < .68 ? 1.5 : q < .82 ? 2 : 3;
+    const cut_line = $('#bin-cut');
+    if (cut_line) { const b = phase === 2 ? Math.round(pick * 127) : BIN_CUT, cx = BIN_X + b * BIN_P - .5; cut_line.setAttribute('x1', cx); cut_line.setAttribute('x2', cx); }
+
+    /* partitions */
+    const px = 150, pw = 260, ph = 28, py0 = 34, pdy = 50, hx = 432, bw = 7;
+    c.textAlign = 'left'; c.font = font(15, 600); c.fillStyle = TK.muted;
+    c.fillText('executors: one task per partition', 20, 18);
+    for (let i = 0; i < P; i++) {
+      const y = py0 + i * pdy;
+      c.textAlign = 'right'; c.font = font(14); c.fillStyle = TK.muted; c.fillText(`partition ${i + 1}`, px - 12, y + ph / 2 + 5);
+      c.fillStyle = TK.grid; rrect(c, px, y, pw, ph, 6); c.fill();
+      c.strokeStyle = TK.line; c.lineWidth = 1;
+      for (let k = 1; k < 13; k++) { const xx = px + k * pw / 13; c.beginPath(); c.moveTo(xx, y + 5); c.lineTo(xx, y + ph - 5); c.stroke(); }
+      const s = cl(scan * 1.15 - i * .03);
+      if (s > 0) {
+        c.fillStyle = TK['primary-soft']; rrect(c, px, y, pw * s, ph, 6); c.fill();
+        if (s < .99) { c.fillStyle = TK.primary; c.fillRect(px + pw * s - 2, y - 3, 4, ph + 6); }
+      }
+      if (!done) hist(c, hx, y + ph, H[i], bw, ph, TK['primary-2'], phase === 0 ? s : 1);
+    }
+    c.textAlign = 'left'; c.font = font(13); c.fillStyle = TK.faint;
+    c.fillText('6 of 36 partitions shown · rows never leave their partition', px, py0 + P * pdy + 6);
+
+    /* merge (reduceByKey) */
+    const mx = 610, my = 95, mw = 210, mh = 175, mcx = mx + mw / 2, mcy = my + mh / 2;
+    c.strokeStyle = TK.line; c.lineWidth = 1.5; c.setLineDash([4, 5]);
+    for (let i = 0; i < P; i++) { c.beginPath(); c.moveTo(hx + BINS * (bw + 2) + 8, py0 + i * pdy + ph / 2); c.lineTo(mx, mcy); c.stroke(); }
+    c.setLineDash([]);
+    box(c, mx, my, mw, mh, phase === 1 || phase === 1.5, 'reduceByKey', ['merge the tables', '(a shuffle)']);
+    if (merge > 0 || phase >= 2) {
+      const sum = Array.from({ length: BINS }, (_, b) => H.reduce((a, r) => a + r[b], 0) / P);
+      hist(c, mcx - (BINS * (bw + 4)) / 2, my + mh - 16, sum, bw + 2, 40, TK.primary, phase === 1.5 ? merge : 1);
+    }
+    if (fly > 0 && fly < 1) {
+      for (let i = 0; i < P; i++) {
+        const e = 1 - Math.pow(1 - cl(fly * 1.2 - i * .04), 2);
+        const x0 = hx, y0 = py0 + i * pdy + ph, x1 = mcx - 40, y1 = my + mh - 16;
+        c.globalAlpha = 1 - e * .6;
+        hist(c, x0 + (x1 - x0) * e, y0 + (y1 - y0) * e, H[i], bw, ph, TK['primary-2']);
+        c.globalAlpha = 1;
+      }
+    }
+
+    /* driver */
+    const dx = 890, dw = 190;
+    c.strokeStyle = TK.g1; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(mx + mw + 6, mcy); c.lineTo(dx - 8, mcy); c.stroke();
+    c.fillStyle = TK.g1; c.beginPath(); c.moveTo(dx - 4, mcy); c.lineTo(dx - 14, mcy - 6); c.lineTo(dx - 14, mcy + 6); c.fill();
+    box(c, dx, my, dw, mh, phase === 2, 'driver', ['best split', 'for every node']);
+
+    /* tree */
+    const tx0 = 1130, tx1 = w - 20, ty0 = 44, ty1 = 300, lvH = (ty1 - ty0) / LV;
+    c.strokeStyle = TK.g1; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(dx + dw + 6, mcy); c.lineTo(tx0 - 14, mcy); c.stroke();
+    c.fillStyle = TK.g1; c.beginPath(); c.moveTo(tx0 - 10, mcy); c.lineTo(tx0 - 20, mcy - 6); c.lineTo(tx0 - 20, mcy + 6); c.fill();
+    const nx = (d, k) => tx0 + (k + .5) * (tx1 - tx0) / 2 ** d, ny = d => ty0 + d * lvH;
+    const shown = done ? LV : level;   // depths fully drawn
+    for (let d = 0; d < LV; d++) {
+      const a = d < shown ? 1 : d === shown ? growQ : 0;
+      if (a <= 0) break;
+      c.globalAlpha = a; c.strokeStyle = TK.g2; c.lineWidth = d < 3 ? 2 : 1.2;
+      for (let k = 0; k < 2 ** d; k++) for (const ch of [2 * k, 2 * k + 1]) {
+        c.beginPath(); c.moveTo(nx(d, k), ny(d)); c.lineTo(nx(d, k) + (nx(d + 1, ch) - nx(d, k)) * a, ny(d) + lvH * a); c.stroke();
+      }
+      c.globalAlpha = 1;
+    }
+    for (let d = 0; d <= LV; d++) {
+      const a = d <= shown ? 1 : d === shown + 1 ? growQ : 0;
+      if (a <= 0) break;
+      const r = Math.max(1.8, 7 - d * 1.1), hot = !done && d === level && phase === 2;
+      c.globalAlpha = a;
+      c.fillStyle = d === LV ? TK['primary-2'] : TK.primary;
+      for (let k = 0; k < 2 ** d; k++) { c.beginPath(); c.arc(nx(d, k), ny(d), hot ? r + 1.5 : r, 0, Math.PI * 2); c.fill(); }
+      c.globalAlpha = 1;
+    }
+    c.textAlign = 'left'; c.font = font(15, 600); c.fillStyle = TK.ink;
+    c.fillText(`tree ${tree} of 300 · ${done ? 'done' : `level ${level + 1} of 6`}`, tx0, 18);
+    c.font = font(13); c.fillStyle = TK.faint;
+    c.fillText(`pass ${((tree - 1) * 6 + Math.min(level, 5) + 1).toLocaleString('en-US')} of 1,800`, tx0, ty1 + 34);
+
+    /* caption */
+    const caps = {
+      0: '1 · Each task scans its own partition and adds every row’s error to a small table: node × input × bin.',
+      1: '2 · Only the tables move: reduceByKey merges them across partitions.',
+      1.5: '2 · Only the tables move: reduceByKey merges them across partitions.',
+      2: '3 · The driver picks the best split for every node at this level. This step is serial.',
+      3: '4 · The tree grows one level. Six levels make a tree.',
+      4: 'Tree finished. The next tree is fit to the errors that remain: trees cannot be built in parallel.',
+    };
+    c.textAlign = 'center'; c.font = font(19, 600); c.fillStyle = TK.primary;
+    c.fillText(caps[phase], w / 2, h - 12);
+  };
+})();
+
+/* ---------- count-up for the big numbers ---------- */
+function countUp(slide) {
+  $$('.stat .v', slide).forEach(v => {
+    const node = v.firstChild;
+    if (!node || node.nodeType !== 3) return;
+    const m = node.textContent.match(/^([−+]?)(\d+(?:\.\d+)?)$/);
+    if (!m) return;
+    const end = parseFloat(m[2]), dec = (m[2].split('.')[1] || '').length;
+    node.textContent = m[1] + end.toFixed(dec);
+    grow(q => { node.textContent = m[1] + (end * q).toFixed(dec); }, 900);
+  });
+}
+
+/* ---------- tooltip ---------- */
+const tip = $('#tip');
+function showTip(ev, title, rows) {
+  tip.innerHTML = `<div class="t">${title}</div>` + rows.map(([k, v, c, dash]) =>
+    `<div class="k"><span>${c ? `<span class="key${dash ? ' key-dash' : ''}" style="${dash ? '' : `background:var(${c})`}"></span>` : ''}${k}</span><b>${v}</b></div>`).join('');
+  tip.hidden = false;
+  tip.style.left = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px';
+  tip.style.top = Math.min(ev.clientY + 14, innerHeight - tip.offsetHeight - 8) + 'px';
+}
+const hideTip = () => { tip.hidden = true; };
+function vbar(x, y0, w, y1) { const r = Math.min(5, (y0 - y1) / 2, w / 2); return `M${x},${y0}V${y1 + r}Q${x},${y1} ${x + r},${y1}H${x + w - r}Q${x + w},${y1} ${x + w},${y1 + r}V${y0}Z`; }
+function hbar(x0, y, x1, h) { const r = Math.min(5, Math.abs(x1 - x0) / 2, h / 2); return x1 >= x0
+  ? `M${x0},${y}H${x1 - r}Q${x1},${y} ${x1},${y + r}V${y + h - r}Q${x1},${y + h} ${x1 - r},${y + h}H${x0}Z`
+  : `M${x0},${y}H${x1 + r}Q${x1},${y} ${x1},${y + r}V${y + h - r}Q${x1},${y + h} ${x1 + r},${y + h}H${x0}Z`; }
+function grow(set, ms = 500) { if (reduced) return set(1); let t0 = null; const st = ts => { t0 ??= ts; const q = Math.min(1, (ts - t0) / ms); set(1 - Math.pow(1 - q, 3)); if (q < 1) requestAnimationFrame(st); }; requestAnimationFrame(st); }
+
+/* ---------- xy chart: numeric x, one y axis, direct end labels, crosshair tooltip ---------- */
+function xy(host, o) {
+  host.innerHTML = '';
+  const W = o.w || 680, H = o.h || 360, L = o.L || 60, R = o.R || 120, T = 16, B = o.B || 56;
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': o.label }, host);
+  const x = v => L + (W - L - R) * (v - o.xmin) / (o.xmax - o.xmin);
+  const y = v => T + (H - T - B) * (1 - (v - o.ymin) / (o.ymax - o.ymin));
+  for (let t = o.ymin; t <= o.ymax + 1e-9; t += o.ystep) { el('line', { x1: L, x2: W - R, y1: y(t), y2: y(t), class: Math.abs(t - o.ymin) < 1e-9 ? 'axis' : 'gridl' }, svg); txt(svg, L - 10, y(t) + 5, (o.yfmt || (v => v))(t), { 'text-anchor': 'end' }); }
+  o.xticks.forEach(([v, s]) => txt(svg, x(v), H - B + 24, s, { 'text-anchor': 'middle' }));
+  if (o.xlabel) txt(svg, L + (W - L - R) / 2, H - 6, o.xlabel, { 'text-anchor': 'middle' });
+  (o.refs || []).forEach(r => {
+    el('line', { x1: L, x2: W - R, y1: y(r.y), y2: y(r.y), style: `stroke:var(${r.c})`, 'stroke-width': 2, 'stroke-dasharray': '6 5' }, svg);
+    txt(svg, W - R + 10, y(r.y) + 5, r.label, { class: 'lbl' });
+  });
+  const cross = el('line', { y1: T, y2: H - B, class: 'axis', visibility: 'hidden' }, svg);
+  const cid = 'clip' + Math.random().toString(36).slice(2);
+  const clip = el('rect', { x: 0, y: 0, width: W, height: H }, el('clipPath', { id: cid }, el('defs', {}, svg)));
+  const g = el('g', { 'clip-path': `url(#${cid})` }, svg);
+  o.series.forEach(s => {
+    const d = s.pts.map(([a, b], i) => (i ? 'L' : 'M') + x(a) + ',' + y(b)).join('');
+    const p = el('path', { d, fill: 'none', style: `stroke:var(${s.c})`, 'stroke-width': s.wd || 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, g);
+    if (s.dash) p.setAttribute('stroke-dasharray', '7 6');
+    if (s.r !== 0) s.pts.forEach(([a, b]) => el('circle', { cx: x(a), cy: y(b), r: s.r || 5, style: `fill:var(${s.c});stroke:var(--surface)`, 'stroke-width': 2 }, g));
+    const [la, lb] = s.pts[s.pts.length - 1];
+    if (s.end) txt(g, x(la) + 12, y(lb) + 5 + (s.dy || 0), s.end, { class: 'lbl' });
+    (s.labels || []).forEach(([i, str, dx = 0, dy = -14]) => txt(g, x(s.pts[i][0]) + dx, y(s.pts[i][1]) + dy, str, { class: 'val', 'text-anchor': 'middle' }));
+  });
+  clip.setAttribute('width', L);
+  grow(q => clip.setAttribute('width', L - 20 + (W - L + 20) * q), o.ms || 1100);
+  const xs = [...new Set(o.series.flatMap(s => s.pts.map(p => p[0])))].sort((a, b) => a - b);
+  const hit = el('rect', { x: L, y: T, width: W - L - R, height: H - T - B, fill: 'transparent' }, svg);
+  hit.addEventListener('mousemove', e => {
+    const box = svg.getBoundingClientRect(), px = (e.clientX - box.left) * W / box.width;
+    const xv = xs.reduce((a, b) => Math.abs(x(b) - px) < Math.abs(x(a) - px) ? b : a);
+    cross.setAttribute('x1', x(xv)); cross.setAttribute('x2', x(xv)); cross.setAttribute('visibility', 'visible');
+    const rows = o.series.map(s => { const p = s.pts.find(q => q[0] === xv); return p && [s.name, o.fmt(p[1]), s.c, s.dash]; }).filter(Boolean);
+    showTip(e, o.tipTitle(xv), rows);
+  });
+  hit.addEventListener('mouseleave', () => { cross.setAttribute('visibility', 'hidden'); hideTip(); });
+}
+
+/* ---------- 3 · timeline ---------- */
+function drawTimeline() {
+  const host = $('#ch-timeline'); host.innerHTML = '';
+  const W = 1424, H = 150, L = 0, R = 0;
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Timeline: history May 1 to Oct 30, training week Oct 31 to Nov 7, validation Nov 8 to 14, test Nov 15 to 21; history windows of 1, 3 and 6 months end on Oct 30' }, host);
+  const day = s => (Date.UTC(2026, +s.slice(0, 2) - 1, +s.slice(3)) - Date.UTC(2026, 4, 1)) / 864e5;
+  const end = day('11-22'), x = d => L + (W - L - R) * d / end;
+  const yb = 92, bh = 30;
+  const parts = [['05-01', '10-31', '--grid', 'History · 7.8 M rows', '--muted'], ['10-31', '11-08', '--primary', 'Train', '--on-primary'], ['11-08', '11-15', '--secondary-2', 'Val', '--surface'], ['11-15', '11-22', '--secondary', 'Test', '--surface']];
+  parts.forEach(([a, b, c, n, tc], i) => {
+    el('rect', { x: x(day(a)) + (i ? 2 : 0), y: yb, width: x(day(b)) - x(day(a)) - 2, height: bh, rx: 6, style: `fill:var(${c})` }, svg);
+    txt(svg, x(day(a)) + 12, yb + 21, n, { style: `fill:var(${tc});font-weight:600;font-size:16px` });
+  });
+  [['10-01', 'Spark · 1 month'], ['08-01', 'Spark · 3 months'], ['05-01', 'Spark · 6 months']].forEach(([a, n], i) => {
+    const yy = 64 - i * 24, x0 = x(day(a)), x1 = x(day('11-08')) - 2;
+    const ln = el('line', { x1: x1, x2: x1, y1: yy, y2: yy, style: 'stroke:var(--primary-2)', 'stroke-width': 3, 'stroke-linecap': 'round' }, svg);
+    const tk = el('line', { x1: x1, x2: x1, y1: yy - 6, y2: yy + 6, style: 'stroke:var(--primary-2)', 'stroke-width': 3 }, svg);
+    const lb = txt(svg, x0 + 8, yy - 7, n, { style: 'fill:var(--muted);font-size:15px', opacity: 0 });
+    setTimeout(() => grow(q => { const xx = x1 + (x0 - x1) * q; ln.setAttribute('x1', xx); tk.setAttribute('x1', xx); tk.setAttribute('x2', xx); lb.setAttribute('opacity', q > .9 ? 1 : 0); }, 900), reduced ? 0 : 300 + i * 500);
+  });
+  ['05-01', '06-01', '07-01', '08-01', '09-01', '10-01', '11-01'].forEach(a => txt(svg, x(day(a)), H - 6, new Date(Date.UTC(2026, +a.slice(0, 2) - 1, 1)).toLocaleString('en-US', { month: 'short', timeZone: 'UTC' }), { style: 'fill:var(--faint);font-size:15px' }));
+}
+
+/* ---------- 7 · scaling with data ---------- */
+const ROWS = [3.16, 4.46, 7.05, 10.94];
+const RX = { xmin: 0, xmax: 12, xticks: [[0, '0'], [3, '3 M'], [6, '6 M'], [9, '9 M'], [12, '12 M']], xlabel: 'training rows', tipTitle: v => `${v} M training rows` };
+function drawScaling() {
+  xy($('#ch-hist-time'), {
+    ...RX, label: 'Training time by training rows: 348, 577, 990 and 1,390 seconds',
+    w: 680, h: 360, R: 60, ymin: 0, ymax: 1500, ystep: 500, fmt: v => v.toLocaleString() + ' s',
+    series: [{ name: 'Fit time', c: '--primary', wd: 3, pts: ROWS.map((r, i) => [r, [348, 577, 990, 1390][i]]),
+      labels: [[0, '6 min'], [1, '10 min'], [2, '17 min'], [3, '23 min', -34, 4]] }],
+  });
+  xy($('#ch-mem'), {
+    ...RX, label: 'Cached training data by training rows: 1.08, 1.52, 2.39 and 3.70 GB',
+    w: 680, h: 360, R: 60, ymin: 0, ymax: 4, ystep: 1, fmt: v => v.toFixed(2) + ' GB',
+    series: [{ name: 'Cached in memory', c: '--primary', wd: 3, pts: ROWS.map((r, i) => [r, [1.08, 1.52, 2.39, 3.70][i]]),
+      labels: [[0, '1.08 GB'], [1, '1.52 GB'], [2, '2.39 GB'], [3, '3.70 GB', -46, 4]] }],
+  });
+}
+
+/* ---------- 9 · results ---------- */
+const BANDS = ['0–2', '2–5', '5–10', '10–20', '20–30'];
+(function results() {
+  const MODELS = [
+    ['MTA countdown clock', '--secondary'], ['Typical time only', '--g1'], ['Spark · 1 week', '--primary-3'], ['Spark · 1 month', '--primary-2'],
+    ['Spark · 3 months', '--sp3'], ['Spark · 6 months', '--primary'], ['B2 (scikit-learn, 1 week)', '--g3'], ['M2a (deep model, reference)', '--g2'],
+  ];
+  const DATA = {   // test week, score.py test, identical rows for every model
+    all:     [84.6, 81.0, 63.8, 63.5, 63.4, 63.3, 60.9, 55.9],
+    '0–2':   [36.1, 24.9, 21.3, 21.2, 21.3, 21.2, 16.5, 15.5],
+    '2–5':   [47.1, 36.9, 31.0, 30.6, 30.4, 30.2, 27.0, 25.4],
+    '5–10':  [64.8, 56.2, 47.7, 47.3, 47.0, 46.7, 43.2, 40.2],
+    '10–20': [92.2, 89.1, 74.3, 73.8, 73.2, 72.8, 70.2, 64.4],
+    '20–30': [125.9, 131.6, 94.0, 94.3, 94.9, 95.4, 95.1, 86.7],
+  };
+  const keys = ['all', ...BANDS];
+  const seg = $('#rs-seg');
+  keys.forEach(k => { const b = document.createElement('button'); b.type = 'button'; b.textContent = k === 'all' ? 'All' : k; b.onclick = () => draw(k); seg.appendChild(b); });
+  const host = $('#ch-overall');
+  function draw(k) {
+    $$('button', seg).forEach((b, i) => b.setAttribute('aria-pressed', keys[i] === k));
+    const vals = DATA[k], max = Math.ceil(Math.max(...vals) / 30) * 30;
+    $('#rs-sub').textContent = (k === 'all' ? 'All horizons' : `${k} min ahead`) + ' · mean absolute error, seconds';
+    host.innerHTML = '';
+    const W = 680, rh = 36, T = 4, L = 250, R = 64, H = T + MODELS.length * rh + 30;
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Error by model: ' + MODELS.map(([n], i) => `${n} ${vals[i]} s`).join(', ') }, host);
+    const x = v => L + (W - L - R) * v / max;
+    for (let t = 0; t <= max; t += 30) { el('line', { x1: x(t), x2: x(t), y1: T, y2: T + MODELS.length * rh, class: t ? 'gridl' : 'axis' }, svg); txt(svg, x(t), T + MODELS.length * rh + 22, t, { 'text-anchor': 'middle' }); }
+    MODELS.forEach(([n, c], i) => {
+      const v = vals[i], yy = T + i * rh;
+      txt(svg, L - 12, yy + rh / 2 + 5, n, { 'text-anchor': 'end', class: 'lbl' });
+      const p = el('path', { d: hbar(x(0), yy + 8, x(0) + .1, rh - 16), style: `fill:var(${c})` }, svg);
+      txt(svg, x(v) + 8, yy + rh / 2 + 5, v.toFixed(1), { class: 'val' });
+      grow(q => p.setAttribute('d', hbar(x(0), yy + 8, x(0) + (x(v) - x(0)) * q, rh - 16)));
+      const hit = el('rect', { x: 0, y: yy, width: W, height: rh, fill: 'transparent' }, svg);
+      hit.addEventListener('mousemove', e => showTip(e, n, [['MAE', v.toFixed(1) + ' s', c], ['vs MTA', (v - vals[0] > 0 ? '+' : '') + (v - vals[0]).toFixed(1) + ' s']]));
+      hit.addEventListener('mouseleave', hideTip);
+    });
+  }
+  window.drawResults = draw;
+  draw('all');
+})();
+function drawHistoryMae() {
+  xy($('#ch-hist-mae'), {
+    ...RX, label: 'Spark test error by training rows: 63.8, 63.5, 63.4 and 63.3 seconds; B2 60.9 seconds',
+    w: 680, h: 380, R: 110, ymin: 60, ymax: 66, ystep: 2, fmt: v => v.toFixed(1) + ' s',
+    refs: [{ y: 60.9, c: '--g3', label: 'B2: 60.9' }],
+    series: [{ name: 'Spark test MAE', c: '--primary', wd: 3, pts: ROWS.map((r, i) => [r, [63.8, 63.5, 63.4, 63.3][i]]),
+      labels: [[0, '1 wk'], [1, '1 mo'], [2, '3 mo'], [3, '6 mo']] }],
+  });
+}
+
+/* ---------- 8 · cores: bars + Amdahl curve ---------- */
+function drawSpeed() {
+  const host = $('#ch-speed'); host.innerHTML = '';
+  const d = [[1, 38.7], [2, 23.7], [4, 15.0], [8, 12.6], [18, 14.0]];
+  const parts = { 1: 4, 2: 5, 4: 8, 8: 16, 18: 36 };   // partitions Spark made in each run (from the logs)
+  const am = n => 38.7 * (0.2 + 0.8 / n);
+  const W = 860, H = 440, L = 60, R = 20, T = 20, B = 74, max = 50;
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Fit time by cores: ' + d.map(([c, v]) => `${c} cores ${v} s`).join(', ') + '. Amdahl’s law with 20% serial work predicts ' + d.map(([c]) => am(c).toFixed(1)).join(', ') + ' s' }, host);
+  const y = v => T + (H - T - B) * (1 - v / max), bw = (W - L - R) / d.length;
+  for (let t = 0; t <= max; t += 10) { el('line', { x1: L, x2: W - R, y1: y(t), y2: y(t), class: t ? 'gridl' : 'axis' }, svg); txt(svg, L - 10, y(t) + 5, t, { 'text-anchor': 'end' }); }
+  txt(svg, L + (W - L - R) / 2, H - 6, 'cores (partitions)', { 'text-anchor': 'middle' });
+  const cx = i => L + i * bw + bw / 2;
+  d.forEach(([c, v], i) => {
+    const x0 = L + i * bw + bw * 0.22, w = bw * 0.56;
+    const p = el('path', { d: vbar(x0, y(0), w, y(0) - .1), style: 'fill:var(--primary)' }, svg);
+    grow(q => p.setAttribute('d', vbar(x0, y(0), w, y(0) - (y(0) - y(v)) * q)));
+    txt(svg, cx(i), H - B + 24, c, { 'text-anchor': 'middle', class: 'val' });
+    txt(svg, cx(i), H - B + 44, `(${parts[c]})`, { 'text-anchor': 'middle' });
+    txt(svg, cx(i), y(Math.max(v, am(c))) - 30, (38.7 / v).toFixed(1) + '×', { 'text-anchor': 'middle', class: 'val', style: 'font-size:20px;paint-order:stroke;stroke:var(--bg);stroke-width:6px' });
+    txt(svg, cx(i), y(Math.max(v, am(c))) - 10, v.toFixed(1) + ' s', { 'text-anchor': 'middle', style: 'paint-order:stroke;stroke:var(--bg);stroke-width:6px' });
+  });
+  const line = el('path', { d: d.map(([c], i) => (i ? 'L' : 'M') + cx(i) + ',' + y(am(c))).join(''), fill: 'none', style: 'stroke:var(--g1)', 'stroke-width': 2.5, 'stroke-dasharray': '7 6', opacity: 0 }, svg);
+  d.forEach(([c], i) => el('circle', { cx: cx(i), cy: y(am(c)), r: 5, style: 'fill:var(--surface);stroke:var(--g1)', 'stroke-width': 2.5, class: 'am', opacity: 0 }, svg));
+  setTimeout(() => grow(q => { line.setAttribute('opacity', q); $$('.am', svg).forEach(n => n.setAttribute('opacity', q)); }, 700), reduced ? 0 : 700);
+  $$('text[style*="paint-order"]', svg).forEach(t => svg.appendChild(t));   // labels above the dashed line
+  d.forEach(([c, v], i) => {
+    const hit = el('rect', { x: L + i * bw, y: T, width: bw, height: H - T - B, fill: 'transparent' }, svg);
+    hit.addEventListener('mousemove', e => showTip(e, `${c} core${c > 1 ? 's' : ''}`, [['Measured', v.toFixed(1) + ' s', '--primary'], ['Amdahl, s = 0.2', am(c).toFixed(1) + ' s', '--g1', true], ['Speedup', (38.7 / v).toFixed(2) + '×'], ['Partitions', parts[c]]]));
+    hit.addEventListener('mouseleave', hideTip);
+  });
+}
+
+/* ---------- 10 · cached size vs this machine ---------- */
+function drawFullMem() {
+  const host = $('#ch-fullmem'); host.innerHTML = '';
+  const d = [['Training week', 1.08, false], ['+ 6 months, 15% sample', 3.70, false], ['+ 6 months, every trip', 18.7, true]];
+  const W = 680, rh = 86, T = 60, L = 200, R = 40, H = T + d.length * rh + 36, max = 25;
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Cached training data: training week 1.08 GB, six months as sampled 3.70 GB, six months with every trip about 19 GB (estimate). Spark cache space about 9 GB, machine memory 24 GB' }, host);
+  const x = v => L + (W - L - R) * v / max;
+  for (let t = 0; t <= max; t += 5) { el('line', { x1: x(t), x2: x(t), y1: T, y2: T + d.length * rh, class: t ? 'gridl' : 'axis' }, svg); txt(svg, x(t), T + d.length * rh + 24, t, { 'text-anchor': 'middle' }); }
+  [[9.4, 'Spark cache space, 16 GB driver'], [24, 'machine RAM']].forEach(([v, s], i) => {
+    el('line', { x1: x(v), x2: x(v), y1: T - 6, y2: T + d.length * rh, style: 'stroke:var(--ink)', 'stroke-width': 2, 'stroke-dasharray': '6 5' }, svg);
+    txt(svg, x(v) + (i ? -6 : 6), i ? T - 10 : T - 34, s, { class: 'lbl', 'text-anchor': i ? 'end' : 'start', style: 'font-size:15px' });
+  });
+  d.forEach(([n, v, est], i) => {
+    const yy = T + i * rh;
+    txt(svg, L - 12, yy + rh / 2 + 5, n, { 'text-anchor': 'end', class: 'lbl' });
+    const p = el('path', { d: hbar(x(0), yy + 22, x(0) + .1, rh - 44), style: est ? 'fill:var(--primary-soft);stroke:var(--primary)' : 'fill:var(--primary)', 'stroke-width': 2, 'stroke-dasharray': est ? '6 4' : '' }, svg);
+    grow(q => p.setAttribute('d', hbar(x(0), yy + 22, x(0) + (x(v) - x(0)) * q, rh - 44)), est ? 1200 : 600);
+    txt(svg, est ? x(v) - 12 : x(v) + 10, yy + rh / 2 + 5, est ? '≈ 19 GB (estimate)' : v.toFixed(2) + ' GB', { class: 'val', 'text-anchor': est ? 'end' : 'start' });
+  });
+}
+
+/* ---------- Q1 · Parquet: columns read, day chunks skipped ---------- */
+const PQ_COLS = ['trip', 'p', 'stop_id_b', 'route', 'direction', 't', 't_b', 'lead', 'y', 'base', 'n_stops', 'elapsed', 'overdue', 'hour', 'weekend', 'dev1', 'dev3', 'gap', 'ahead_dev', 'ahead_pace', 'ahead_frac', 'ahead_since', 'sd1', 'sd2', 'sd3', 'sd4', 'sd5', 'sd6', 'sd7', 'sd8', 'mta_pred'];
+const PQ_SKIP = { t_b: 'actual arrival time: only the scorer needs it', lead: 'minutes ahead: only used to group results', mta_pred: 'the MTA’s own prediction: the competitor, never an input' };
+function drawCols() {
+  const host = $('#ch-cols'); host.innerHTML = '';
+  const W = 620, H = 240, n = PQ_COLS.length, gap = 3, sw = (W - (n - 1) * gap) / n, cells = 8, ch = 17, top = 6;
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'The file has 31 columns; the job reads 28 and skips t_b, lead and mta_pred' }, host);
+  const X = i => i * (sw + gap), bottom = top + cells * (ch + 3);
+  PQ_COLS.forEach((c, i) => {
+    const skip = c in PQ_SKIP, g = el('g', {}, svg);
+    const rs = [];
+    for (let k = 0; k < cells; k++) rs.push(el('rect', { x: X(i), y: top + k * (ch + 3), width: sw, height: ch, rx: 3, style: 'fill:var(--grid);transition:fill .35s' }, g));
+    if (skip) el('rect', { x: X(i) - 1.5, y: top - 1.5, width: sw + 3, height: bottom - top, rx: 4, fill: 'none', style: 'stroke:var(--g1)', 'stroke-width': 1.5, 'stroke-dasharray': '4 3' }, g);
+    setTimeout(() => rs.forEach(r => r.style.fill = skip ? 'var(--g3)' : 'var(--primary)'), reduced ? 0 : 250 + i * 45);
+    const hit = el('rect', { x: X(i) - gap / 2, y: 0, width: sw + gap, height: bottom, fill: 'transparent' }, svg);
+    hit.addEventListener('mousemove', e => showTip(e, c, [[skip ? 'Skipped' : 'Read', skip ? PQ_SKIP[c] : 'used by the job', skip ? null : '--primary']]));
+    hit.addEventListener('mouseleave', hideTip);
+  });
+  const brace = (i0, i1, s, anchor) => {
+    const x0 = X(i0), x1 = X(i1) + sw, y = bottom + 8;
+    el('path', { d: `M${x0},${y}V${y + 6}H${x1}V${y}`, fill: 'none', style: 'stroke:var(--g1)', 'stroke-width': 1.5 }, svg);
+    txt(svg, anchor === 'end' ? x1 : (x0 + x1) / 2, y + 26, s, { class: 'lbl', 'text-anchor': anchor || 'middle', style: 'font-size:15px' });
+  };
+  brace(6, 7, 't_b, lead: skipped');
+  brace(30, 30, 'mta_pred: skipped', 'end');
+  txt(svg, 0, H - 4, 'each strip = one column of the file', { style: 'fill:var(--faint);font-size:14px' });
+}
+let pqWin = +(new URLSearchParams(location.search).get('win') || 30);   // ?win=91 opens the 3-month view
+function drawDays(animate = true) {
+  const host = $('#ch-days'); host.innerHTML = '';
+  const months = [['May', 31], ['Jun', 30], ['Jul', 31], ['Aug', 31], ['Sep', 30], ['Oct', 30]];
+  const W = 620, L = 46, gap = 3, cw = (W - L - 30 * gap) / 31, rh = 25, top = 4, H = top + months.length * rh + 34;
+  const start = { 30: 153, 91: 92, 183: 0 }[pqWin], edge = start > 0 ? start - 1 : -1;
+  const nRead = 183 - start + (edge >= 0 ? 1 : 0);
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `History as 183 day chunks; the ${pqWin}-day window reads ${nRead} and skips ${183 - nRead}` }, host);
+  let d = 0;
+  months.forEach(([m, len], r) => {
+    const y = top + r * rh;
+    txt(svg, 0, y + cw / 2 + 6, m, { style: 'fill:var(--muted);font-size:15px' });
+    for (let k = 0; k < len; k++, d++) {
+      const st = d >= start ? 'read' : d === edge ? 'edge' : 'skip', day = d;
+      const fill = st === 'read' ? 'var(--primary)' : st === 'edge' ? 'var(--primary-2)' : 'var(--g3)';
+      const b = el('rect', { x: L + k * (cw + gap), y, width: cw, height: cw, rx: 3, style: 'fill:var(--grid);transition:fill .3s' }, svg);
+      setTimeout(() => { b.style.fill = fill; }, reduced || !animate ? 0 : 150 + (182 - day) * 5);
+      const date = new Date(Date.UTC(2026, 4, 1) + day * 864e5).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+      b.addEventListener('mousemove', e => showTip(e, `${date} · chunk ${day + 1} of 183`, [[st === 'skip' ? 'Skipped' : 'Read', st === 'read' ? 'inside the window' : st === 'edge' ? 'runs past midnight into the window' : 'outside the window, never opened', st === 'skip' ? null : st === 'edge' ? '--primary-2' : '--primary']]));
+      b.addEventListener('mouseleave', hideTip);
+    }
+  });
+  const ly = H - 10;
+  [['--primary', 'read'], ['--primary-2', 'read: day before, overlaps the window edge'], ['--g3', 'skipped']].forEach(([c, s], i) => {
+    const x = [L, L + 70, L + 400][i];
+    el('rect', { x, y: ly - 12, width: 14, height: 14, rx: 3, style: `fill:var(${c})` }, svg);
+    txt(svg, x + 20, ly, s, { style: 'fill:var(--muted);font-size:14px' });
+  });
+  const rd = $('#pq-read').firstChild, sk = $('#pq-skip').firstChild;
+  rd.textContent = String(nRead); sk.textContent = String(183 - nRead);
+}
+(function pqSeg() {
+  const seg = $('#pq-seg');
+  [[30, '1 month'], [91, '3 months'], [183, '6 months']].forEach(([v, s]) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = s;
+    b.onclick = () => { pqWin = v; $$('button', seg).forEach(x => x.setAttribute('aria-pressed', x === b)); drawDays(); };
+    b.setAttribute('aria-pressed', v === pqWin); seg.appendChild(b);
+  });
+})();
+function drawParquet() { drawCols(); drawDays(); }
+
+/* ---------- deck ---------- */
+function drawTimeBar() {
+  const t = $('[data-name="pipeline"] .tbar');
+  t.classList.add('pre'); void t.offsetWidth;
+  if (reduced) t.classList.remove('pre'); else requestAnimationFrame(() => t.classList.remove('pre'));
+}
+$$('.tb-row i').forEach(m => {
+  const [k, v, p] = m.dataset.tip.split('|');
+  m.onmousemove = ev => showTip(ev, k, [['time', v], ['share of the run', p]]);
+  m.onmouseleave = hideTip;
+});
+/* slide 7: one partition's table for one node (ragged rows, stored as one flat array) */
+const BIN_ROWS = [
+  ['elapsed', 128, 'decimal number, many values: the full 128 bins'],
+  ['hour', 128, 'time of day in minutes (1,440 values): 128 bins'],
+  ['n_stops', 30, 'only 30 different values: 30 bins'],
+  ['route_index', 29, 'a category: one bin per route (29 routes)'],
+  ['weekend', 2, 'only 0 or 1: 2 bins'],
+];
+const BIN_X = 160, BIN_P = 4.6, BIN_CUT = 52;
+function drawBinTable() {
+  const host = $('#ch-bins'); host.innerHTML = '';
+  const W = 900, H = 248;
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': "One partition's table for one node: one row per input, one cell per bin. elapsed and hour have 128 bins, n_stops 30, route_index 29, weekend 2, and 33 more inputs; about 2,500 bins per node. Each cell holds count, sum of errors and sum of squared errors. Stored as one flat array with an offset where each input starts." }, host);
+  txt(svg, 0, 15, "One partition's table, for one node: a row per input, a cell per bin", { class: 'hd' });
+  BIN_ROWS.forEach(([name, n, why], r) => {
+    const y = 28 + r * 21;
+    txt(svg, BIN_X - 12, y + 12, name, { class: 'in', 'text-anchor': 'end' });
+    for (let b = 0; b < n; b++) {
+      const hot = r === 0 && b === 20;
+      el('rect', { x: BIN_X + b * BIN_P, y, width: BIN_P - 1, height: 15, rx: 1, style: `fill:var(${hot ? '--primary' : '--primary-3'})` }, svg);
+    }
+    txt(svg, BIN_X + n * BIN_P + 10, y + 12, `${n} bins`);
+    const hit = el('rect', { x: 0, y: y - 3, width: W, height: 21, fill: 'transparent' }, svg);
+    hit.onmousemove = ev => showTip(ev, name, [['bins', n], ['why', why]]);
+    hit.onmouseleave = hideTip;
+  });
+  el('line', { id: 'bin-cut', x1: BIN_X + BIN_CUT * BIN_P - .5, x2: BIN_X + BIN_CUT * BIN_P - .5, y1: 24, y2: 47, style: 'stroke:var(--ink)', 'stroke-width': 2, 'stroke-dasharray': '3 2' }, svg);
+  txt(svg, BIN_X, 145, '… and 33 more inputs: about 2,500 bins per node');
+  // legend: one cell, and a cut
+  el('rect', { x: BIN_X, y: 157, width: 9, height: 15, rx: 1, style: 'fill:var(--primary)' }, svg);
+  txt(svg, BIN_X + 16, 170, 'one cell = count · sum of errors · sum of squares');
+  el('line', { x1: BIN_X + 492, x2: BIN_X + 492, y1: 157, y2: 172, style: 'stroke:var(--ink)', 'stroke-width': 2, 'stroke-dasharray': '3 2' }, svg);
+  txt(svg, BIN_X + 502, 170, 'a cut the driver tests');
+  // the flat array
+  txt(svg, BIN_X - 12, 221, 'in memory', { class: 'in', 'text-anchor': 'end' });
+  txt(svg, BIN_X, 198, 'Stored as one flat array; each number marks where an input starts');
+  let x = BIN_X, off = 0; const k = 2;
+  BIN_ROWS.forEach(([name, n], i) => {
+    const w = n * k;
+    el('rect', { x, y: 206, width: Math.max(2, w - 2), height: 22, rx: 3, style: `fill:var(${i % 2 ? '--primary-2' : '--primary'})` }, svg);
+    if (w >= 56) txt(svg, x + 6, 221, name.replace('_index', ''), { class: 'seg' });
+    txt(svg, x, 244, off, { class: 'off' });
+    x += w; off += n;
+  });
+  el('rect', { x, y: 206, width: 60, height: 22, rx: 3, style: 'fill:var(--grid)' }, svg);
+  txt(svg, x + 22, 221, '…');
+}
+const DRAW = { fit: drawBinTable, pipeline: drawTimeBar, data: drawTimeline, parquet: drawParquet, scaling: drawScaling, speed: drawSpeed, results: () => { window.drawResults('all'); drawHistoryMae(); }, scale: drawFullMem };
+const slides = $$('.slide');
+const prog = $('#prog');
+slides.forEach((s, i) => {
+  const b = document.createElement('button'); b.type = 'button';
+  b.setAttribute('aria-label', `Slide ${i + 1}: ${(s.querySelector('h1,h2')?.textContent || '').trim()}`);
+  b.onclick = () => go(i); prog.appendChild(b);
+});
+let cur = -1;
+function layout() {
+  const vp = $('#viewport');
+  const flow = innerWidth < 760 || innerHeight > innerWidth * 1.15;
+  document.body.classList.toggle('flow', flow);
+  if (!flow) {
+    const cs = getComputedStyle(vp);
+    const w = vp.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), h = vp.clientHeight;
+    $('#stage').style.setProperty('--k', Math.min(w / 1600, h / 900));
+  }
+}
+function go(i, fromHash) {
+  i = Math.max(0, Math.min(slides.length - 1, i));
+  if (i === cur) return;
+  slides.forEach((s, j) => { s.classList.toggle('on', j === i); s.setAttribute('aria-hidden', j !== i); s.inert = j !== i; });
+  cur = i; current = slides[i].dataset.name;
+  [...prog.children].forEach((b, j) => { b.classList.toggle('cur', j === i); b.classList.toggle('done', j < i); });
+  $('#count').textContent = `${i + 1} / ${slides.length}`;
+  $('#sect').textContent = slides[i].dataset.sect;
+  $('#prev').disabled = i === 0; $('#next').disabled = i === slides.length - 1;
+  hideTip();
+  DRAW[current]?.();
+  countUp(slides[i]);
+  kick();
+  $('#viewport').scrollTop = 0;
+  if (!fromHash && location.hash.slice(1) !== current) location.hash = current;
+}
+const byHash = () => { const k = slides.findIndex(s => s.dataset.name === location.hash.slice(1)); return k < 0 ? 0 : k; };
+addEventListener('hashchange', () => go(byHash(), true));
+addEventListener('resize', layout);
+$('#prev').onclick = () => go(cur - 1);
+$('#next').onclick = () => go(cur + 1);
+addEventListener('keydown', e => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key === 'ArrowRight' || e.key === 'PageDown' || (e.key === ' ' && !e.target.closest('button'))) { e.preventDefault(); go(cur + 1); }
+  else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); go(cur - 1); }
+  else if (e.key === 'Home') go(0);
+  else if (e.key === 'End') go(slides.length - 1);
+  else if (e.key === 'f' || e.key === 'F') toggleFull();
+});
+let tx = null, ty = null;
+$('#viewport').addEventListener('touchstart', e => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; }, { passive: true });
+$('#viewport').addEventListener('touchend', e => {
+  if (tx == null) return;
+  const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) go(cur + (dx < 0 ? 1 : -1));
+  tx = null;
+});
+function toggleFull() {
+  try { if (document.fullscreenElement) document.exitFullscreen?.(); else document.documentElement.requestFullscreen?.().catch(() => {}); } catch (_) {}
+}
+if (!document.documentElement.requestFullscreen) $('#full').hidden = true;
+$('#full').onclick = toggleFull;
+function applyTheme(t) { if (t) root.setAttribute('data-theme', t); else root.removeAttribute('data-theme'); readTokens(); kick(); }
+let savedTheme = null;
+try { savedTheme = localStorage.getItem('spark-deck-theme'); } catch (_) {}
+applyTheme(new URLSearchParams(location.search).get('theme') || savedTheme || 'light');   // ?theme=dark opens in dark mode
+$('#theme').onclick = () => {
+  const t = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'; applyTheme(t);
+  try { localStorage.setItem('spark-deck-theme', t); } catch (_) {}
+};
+
+layout();
+go(byHash(), true);
+if (document.fonts) document.fonts.ready.then(layout);
+if (!reduced) requestAnimationFrame(loop);
+})();
+</script>
+
+</body>
+</html>

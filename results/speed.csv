@@ -1,0 +1,6 @@
+name,history_days,train_rows,trees,fit_seconds,cores
+speed_1cores,30,4462183,10,38.7,1
+speed_2cores,30,4462183,10,23.7,2
+speed_4cores,30,4462183,10,15.0,4
+speed_8cores,30,4462183,10,12.6,8
+speed_18cores,30,4462183,10,14.0,18
