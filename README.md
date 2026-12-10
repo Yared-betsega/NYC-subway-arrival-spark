@@ -11,7 +11,7 @@ It answers three questions:
 2. How do time and memory grow with more data and with more cores?
 3. Does six months of history pay for its cost in better predictions?
 
-- **Slides:** https://claude.ai/artifact/Pkr4jQtV78KBaLrLcRuVgy (also `slides/index.html`, opens in any browser)
+- **Slides:** https://yared-betsega.github.io/NYC-subway-arrival-spark/ (source: `slides/index.html`)
 - **Report:** [`spark_project_report.pdf`](spark_project_report.pdf) (also `.docx`)
 
 ## Main results

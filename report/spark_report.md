@@ -1,7 +1,9 @@
 # Training Subway Arrival Models on Six Months of Data with Apache Spark
 
 CISC 5950 Big Data Computing, Final Exam, Practical Project\
-Yared Tsegaye Gizaw
+Yared Tsegaye Gizaw\
+Slides: <https://yared-betsega.github.io/NYC-subway-arrival-spark/>\
+Code: <https://github.com/Yared-betsega/NYC-subway-arrival-spark>
 
 ## 1. Goal
 
