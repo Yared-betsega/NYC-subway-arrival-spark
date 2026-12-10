@@ -51,22 +51,26 @@ Spark evaluates DataFrame code lazily [8]. Operations such as `select`, `where`,
 
 | Step | Spark operations | What happens | Time |
 |---------|---------------------------|---------------------------------------------------|----------:|
-| Read | `read.parquet`, `select`, `where` | Builds a plan only. Spark reads just the 28 columns it needs, and pushes the history-window filter on *p* down to the Parquet reader. Since each row group holds one day, the reader can skip whole days outside the window: the 1-month model needs 31 of the 183. | – |
+| Read | `read.parquet`, `select`, `where` | Builds a plan only. Spark reads just the 28 columns it needs, and pushes the history-window filter on *p* down to the Parquet reader. Since each row group holds one day, the reader can skip whole days outside the window: the 1-month model needs 31 of the 183 (Figure 1). | – |
 | Prepare | `unionByName`, `withColumn`, `StringIndexer`, `VectorAssembler` | Fills gaps with 0 and adds 15 "missing" flags, turns route and direction into category indexes, and packs the 38 inputs into one vector per row. | – |
 | Cache | `cache`, `count` | The first full pass. Reads, prepares and keeps the training rows in memory as 36 partitions. | 8 s |
 | Train | `GBTRegressor.fit` | 300 trees, about 1,800 passes over the cached rows (below). | 1,390 s |
 | Validate | `evaluateEachIteration` | One pass over the validation week, giving the error after each of the 300 trees. The best number of trees is kept. | 200 s |
 | Write | UDF, `coalesce(1)`, `write.parquet` | Predicts the validation and test weeks and writes one Parquet file each for the scorer. (Time shown with Validate.) | |
 
+![Figure 1. How Parquet lets Spark read less: only 28 of the 31 columns, and, for the 1-month model, only 31 of the 183 daily row groups.](figures/parquet.png){width=100%}
+
 **Partitions.** Spark stores a dataset as partitions, each processed by one task [9]. It split the training week into 18 partitions, matching the 18 cores. A union keeps the partitions of both inputs, so the runs with history have 36, and each pass runs as two waves of 18 tasks.
 
-**How MLlib trains on partitioned data.** Boosting is sequential [10]: each tree is fit to the errors the earlier trees left, so the 300 trees cannot be built at the same time. The parallel work happens inside each tree, following the level-by-level method of PLANET [11] as implemented in MLlib [12]:
+**How MLlib trains on partitioned data.** Boosting is sequential [10]: each tree is fit to the errors the earlier trees left, so the 300 trees cannot be built at the same time. The parallel work happens inside each tree, following the level-by-level method of PLANET [11] as implemented in MLlib [12] (Figure 2):
 
 1. Before training, MLlib sorts every input value into one of at most 128 bins.
 2. For each level of a tree, every task takes one partition of the cached rows. It finds the tree node each row falls into, and adds the row's error to a small table of sums per node, input and bin.
 3. `reduceByKey` merges these tables across partitions. This is a shuffle, but only the tables move, not the rows. The best split for each node is chosen from the merged table, and the driver collects the splits and grows the tree by one level.
 
 A tree of depth 6 needs six such passes, so the 300 trees make about 1,800 passes over the cached rows. Because only the small tables travel between machines, the same method works on a cluster. The step on the driver, though, is serial, and more cores do not shorten it.
+
+![Figure 2. One tree level in MLlib. Each task fills small tables from its own partition (6 of 36 shown), `reduceByKey` merges them, and the driver picks the best split for every node.](figures/fit.png){width=100%}
 
 **Model settings** follow B2: depth 6, learning rate 0.1, at least 200 rows per leaf, and the number of trees chosen on the validation week. Two choices differ from B2 because of MLlib, both made on the validation week: squared loss instead of absolute loss (Section 7), and training labels capped at ±600 s.
 
@@ -81,7 +85,9 @@ A tree of depth 6 needs six such passes, so the 300 trees make about 1,800 passe
 | Spark_3mo | 7.05 M | 36 | 2.39 GB | 990 s | 1,199 s |
 | Spark_6mo | 10.94 M | 36 | 3.70 GB | 1,390 s | 1,595 s |
 
-Memory grows exactly with the rows, at 340 bytes per row. Cached data is about 8.5 times larger than the same rows in Parquet (3.70 GB against 428 MB). Parquet stores each column compressed, while the cache holds 38 uncompressed 8-byte numbers per row in a feature vector.
+Memory grows exactly with the rows, at 340 bytes per row (Figure 3). Cached data is about 8.5 times larger than the same rows in Parquet (3.70 GB against 428 MB). Parquet stores each column compressed, while the cache holds 38 uncompressed 8-byte numbers per row in a feature vector.
+
+![Figure 3. Training time and cached memory against the number of training rows.](figures/scaling.png){width=100%}
 
 Fit time grows a little faster than the data: 3.5 times the rows took 4.0 times as long. The rest of the run (preparing, validating and writing predictions) took a near-fixed 190 to 210 s. That is 35% of the one-week run but only 13% of the six-month run. Overhead dominates small jobs, and larger jobs spread it out.
 
@@ -97,7 +103,9 @@ The same job (fitting 10 trees on the 1-month data, 4.46 million rows) with diff
 
 The number of partitions was not fixed. When Spark reads Parquet, it cuts the files into roughly as many pieces as there are cores, so runs with fewer cores had fewer, larger partitions. Every run had at least as many partitions as cores, so no core was left without work.
 
-The speedup stops at about 3×. Amdahl's law [13] explains most of it. If a share *s* of the work cannot run in parallel, *n* cores give a speedup of at most 1 / (*s* + (1 − *s*) / *n*). The measured points fit *s* of about 0.2: about a fifth of the time goes to work on the driver, such as choosing splits, starting each pass and collecting results. No number of cores could make this job more than about 5 times faster. Going from 8 to 18 cores was slower, because the extra 10 are efficiency cores, and more tasks also mean more coordination.
+The speedup stops at about 3× (Figure 4). Amdahl's law [13] explains most of it. If a share *s* of the work cannot run in parallel, *n* cores give a speedup of at most 1 / (*s* + (1 − *s*) / *n*). The measured points fit *s* of about 0.2: about a fifth of the time goes to work on the driver, such as choosing splits, starting each pass and collecting results. No number of cores could make this job more than about 5 times faster. Going from 8 to 18 cores was slower, because the extra 10 are efficiency cores, and more tasks also mean more coordination.
+
+![Figure 4. Fit time of the same job on 1 to 18 cores, with the number of partitions in brackets. The dashed line is Amdahl's law with 20% serial work.](figures/speed.png){width=72%}
 
 ### 5.3 Did the extra data pay off?
 
@@ -120,7 +128,9 @@ Every Spark model beats the MTA by about 21 s, or 25%. More history helps, but v
 
 At this size, Spark is the slower tool. B2's scikit-learn fit 500 trees on the same 3.16 million rows in 77 s, on a different machine, while Spark needed 348 s for 300 trees. A distributed engine pays for planning, coordinating about 1,800 passes and starting tasks, and the gain only shows when the data outgrows one machine.
 
-That point is not far off. The history file is a 15% sample of trips. Using every trip would give at least 52 million history rows and, at the measured 340 bytes per row, about 19 GB of cached data. That is well beyond the roughly 9 GB a 16 GB Spark driver sets aside for cached data [14], and close to the machine's 24 GB. scikit-learn needs the whole table in memory as one array and would fail. Spark's `cache` keeps what fits in memory and spills the rest to disk [9]. The same script would run on a cluster with only the master URL and the data paths changed, and the work per core would shrink as machines are added.
+That point is not far off. The history file is a 15% sample of trips. Using every trip would give at least 52 million history rows and, at the measured 340 bytes per row, about 19 GB of cached data (Figure 5). That is well beyond the roughly 9 GB a 16 GB Spark driver sets aside for cached data [14], and close to the machine's 24 GB. scikit-learn needs the whole table in memory as one array and would fail. Spark's `cache` keeps what fits in memory and spills the rest to disk [9]. The same script would run on a cluster with only the master URL and the data paths changed, and the work per core would shrink as machines are added.
+
+![Figure 5. Cached training data against Spark's cache space and the machine's memory. The full-archive bar is an estimate.](figures/scale.png){width=62%}
 
 ## 6. Conclusion
 
